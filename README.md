@@ -35,4 +35,7 @@ El cliente no crea otra base de datos ni se conecta directamente a ella. La comu
 
 - Registrar, consultar, actualizar y eliminar clientes.
 - Registrar, consultar, actualizar estados y eliminar envíos.
-- Calcular tarifas y aplicar la cotización al envío para generar una boleta.
+- Calcular tarifas con `POST /tarifas/calculos`, mostrando tarifa base, recargos, IGV, total y moneda devueltos por el servicio.
+- Guardar localmente en la boleta el desglose del servicio y continuar desde ella a la guía.
+- Registrar el pago de la boleta con `POST /cobros` y consultar su estado con `GET /cobros/{id_cobro}`; la guía solo se habilita cuando el servicio devuelve `estado_pago: aprobado`.
+- Emitir la guía con `POST /guias` y consultar código, enlace y fecha con `GET /guias/{codigo_guia}`.
