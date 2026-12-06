@@ -33,6 +33,8 @@ El cliente no crea otra base de datos ni se conecta directamente a ella. La comu
 
 ## Funciones
 
+- El flujo principal se presenta en orden: **01 Cliente → 02 Envío → 03 Tarifa → 04 Boleta → 05 Cobro → 06 Guía → 07 Logística**. El cobro toma el importe y la moneda de la tarifa aplicada; en Logística, la ruta se habilita tras completar la clasificación y la distribución tras consultar la ruta.
+- Los IDs de clientes, envíos, cobros, guías y operaciones logísticas son UUID aleatorios generados por el backend. La interfaz muestra los IDs devueltos por los servicios y reutiliza los IDs de los registros anteriores, sin inventarlos en el cliente.
 - Registrar, consultar por ID, actualizar y eliminar clientes. La aplicación valida los tipos y formatos de documento, nombres, dirección, correo y límites de longitud antes de enviar.
 - El registro de clientes acepta DNI, RUC, CE y pasaporte; teléfono y correo son opcionales.
 - Registrar y consultar envíos por ID, y aplicar su tarifa mediante `PUT /envios/{id_envio}/tarifa`.
