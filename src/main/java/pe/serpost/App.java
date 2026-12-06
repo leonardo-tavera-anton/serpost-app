@@ -3,12 +3,16 @@ package pe.serpost;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.List;
 import java.util.function.Consumer;
@@ -43,7 +47,7 @@ public final class App {
     JLabel title = new JLabel("SERPOST  ·  Sistema de gestión postal"); title.setForeground(Color.WHITE); title.setFont(title.getFont().deriveFont(Font.BOLD, 21f));
     JButton settings = new JButton("Conexión al servicio"); settings.addActionListener(e -> configure());
     header.add(title, BorderLayout.WEST); header.add(settings, BorderLayout.EAST);
-    tabs = new JTabbedPane(); tabs.addTab("Clientes", clientsPanel()); tabs.addTab("Envíos", shipmentsPanel()); tabs.addTab("Tarifa", ratesPanel()); tabs.addTab("Boleta", receiptPanel()); guideTab=guidePanel();tabs.addTab("Guía", guideTab);tabs.addTab("Endpoints y Reglas", adminPanel());tabs.addTab("Pruebas del backend", backendTestsPanel());tabs.addTab("Arquitectura", architecturePanel());
+    tabs = new JTabbedPane(); tabs.addTab("Clientes", clientsPanel()); tabs.addTab("Envíos", shipmentsPanel()); tabs.addTab("Tarifa", ratesPanel()); tabs.addTab("Boleta", receiptPanel()); tabs.addTab("Cobro", cobrosPanel()); guideTab=guidePanel();tabs.addTab("Guía", guideTab);tabs.addTab("Logística", logisticsPanel());tabs.addTab("Endpoints y Reglas", adminPanel());tabs.addTab("Pruebas del backend", backendTestsPanel());tabs.addTab("Arquitectura", architecturePanel());
     JPanel footer = new JPanel(new BorderLayout()); footer.setBorder(new EmptyBorder(7, 14, 7, 14)); footer.setBackground(Color.WHITE); footer.add(connection, BorderLayout.WEST);
     root.add(header, BorderLayout.NORTH); root.add(tabs, BorderLayout.CENTER); root.add(footer, BorderLayout.SOUTH);
     frame.setContentPane(root); refreshConnection(); frame.setVisible(true);
@@ -70,20 +74,78 @@ public final class App {
   private JPanel clientsPanel() {
     JPanel p = page("Clientes", "Registro y mantenimiento mediante el servicio REST compartido con la base de datos.");
     JPanel body = new JPanel(new BorderLayout(10,10)); body.setOpaque(false);
-    JPanel form = formGrid(); JComboBox<String> doc = combo(form,"Tipo documento","DNI","RUC","CE");
+    JPanel form = formGrid(); JComboBox<String> doc = combo(form,"Tipo documento","DNI","RUC","CE","PASAPORTE");
     JTextField number=field(form,"N° documento",""), names=field(form,"Nombres y apellidos",""), address=field(form,"Dirección",""), phone=field(form,"Teléfono",""), email=field(form,"Correo electrónico","" );
     JComboBox<String> role=combo(form,"Rol","remitente","destinatario");
     DefaultTableModel m=model("ID","Documento","Cliente","Teléfono","Dirección","Correo","Rol"); JTable t=table(m);
     JLabel msg=new JLabel(" "); JPanel controls=new JPanel(new FlowLayout(FlowLayout.LEFT)); controls.setOpaque(false);
-    JButton create=new JButton("Registrar"), update=new JButton("Guardar cambios"), delete=new JButton("Eliminar seleccionado"), reload=new JButton("Actualizar lista");
-    controls.add(create);controls.add(update);controls.add(delete);controls.add(reload);
+    JButton create=new JButton("Registrar"), update=new JButton("Guardar cambios"), consult=new JButton("Consultar seleccionado"), delete=new JButton("Eliminar seleccionado"), reload=new JButton("Actualizar lista");
+    controls.add(create);controls.add(update);controls.add(consult);controls.add(delete);controls.add(reload);
     final java.util.List<Map<String,Object>> rows=new ArrayList<>();
     Runnable load=()->runAsync(()->{var data=request("GET","/clientes",null); rows.clear(); rows.addAll(asList(data)); SwingUtilities.invokeLater(()->{m.setRowCount(0); for(var c:rows)m.addRow(new Object[]{shortId(c),val(c,"tipo_documento")+" "+val(c,"numero_documento"),val(c,"nombres"),val(c,"telefono"),val(c,"direccion"),val(c,"correo"),val(c,"rol")});msg.setText("Clientes cargados: "+rows.size());});}, error -> msg.setText("No se pudieron cargar los clientes: " + error));
-    create.addActionListener(e->runAsync(()->{Map<String,Object> d=map("tipo_documento",doc.getSelectedItem(),"numero_documento",number.getText().trim(),"nombres",names.getText().trim(),"direccion",address.getText().trim(),"telefono",phone.getText().trim(),"correo",email.getText().trim(),"rol",role.getSelectedItem());request("POST","/clientes",d);SwingUtilities.invokeLater(()->{msg.setText("Cliente registrado.");load.run();});}));
-    update.addActionListener(e->{int r=t.getSelectedRow();if(r<0){msg.setText("Selecciona un cliente de la tabla.");return;}var c=rows.get(t.convertRowIndexToModel(r));runAsync(()->{Map<String,Object>d=map("tipo_documento",doc.getSelectedItem(),"numero_documento",number.getText().trim(),"nombres",names.getText().trim(),"direccion",address.getText().trim(),"telefono",phone.getText().trim(),"correo",email.getText().trim(),"rol",role.getSelectedItem());request("PUT","/clientes/"+enc(idOf(c)),d);SwingUtilities.invokeLater(()->{msg.setText("Cliente actualizado.");load.run();});});});
-    delete.addActionListener(e->{int r=t.getSelectedRow();if(r<0)return;var c=rows.get(t.convertRowIndexToModel(r));if(confirm("¿Eliminar al cliente seleccionado?"))runAsync(()->{request("DELETE","/clientes/"+enc(idOf(c)),null);SwingUtilities.invokeLater(()->{msg.setText("Cliente eliminado.");load.run();});});});
+    create.addActionListener(e->{String validation=clientValidationError(String.valueOf(doc.getSelectedItem()),number.getText(),names.getText(),address.getText(),phone.getText(),email.getText(),String.valueOf(role.getSelectedItem()));if(validation!=null){showError(msg,"HTTP 400: "+validation);return;}Map<String,Object> d=clientPayload(doc,number,names,address,phone,email,role);runAsync(()->{Map<String,Object> response=asMap(request("POST","/clientes",d));SwingUtilities.invokeLater(()->{msg.setText("Cliente "+val(response,"estado")+": "+val(response,"id_cliente"));load.run();});});});
+    update.addActionListener(e->{int r=t.getSelectedRow();if(r<0){showError(msg,"Selecciona un cliente de la tabla para actualizar.");return;}String validation=clientValidationError(String.valueOf(doc.getSelectedItem()),number.getText(),names.getText(),address.getText(),phone.getText(),email.getText(),String.valueOf(role.getSelectedItem()));if(validation!=null){showError(msg,"HTTP 400: "+validation);return;}var c=rows.get(t.convertRowIndexToModel(r));Map<String,Object>d=clientPayload(doc,number,names,address,phone,email,role);runAsync(()->{Map<String,Object> response=asMap(request("PUT","/clientes/"+enc(idOf(c)),d));SwingUtilities.invokeLater(()->{msg.setText("Cliente "+val(response,"estado")+": "+val(response,"id_cliente"));load.run();});});});
+    consult.addActionListener(e->{int r=t.getSelectedRow();if(r<0){showError(msg,"Selecciona un cliente de la tabla para consultar.");return;}var c=rows.get(t.convertRowIndexToModel(r));runAsync(()->{var result=asMap(request("GET","/clientes/"+enc(idOf(c)),null));SwingUtilities.invokeLater(()->{doc.setSelectedItem(val(result,"tipo_documento"));number.setText(val(result,"numero_documento"));names.setText(val(result,"nombres"));address.setText(val(result,"direccion"));phone.setText(val(result,"telefono"));email.setText(val(result,"correo"));role.setSelectedItem(val(result,"rol"));msg.setText("Datos del cliente consultados.");});});});
+    delete.addActionListener(e->{int r=t.getSelectedRow();if(r<0){showError(msg,"Selecciona un cliente de la tabla para eliminar.");return;}var c=rows.get(t.convertRowIndexToModel(r));if(confirm("¿Eliminar al cliente seleccionado?"))runAsync(()->{request("DELETE","/clientes/"+enc(idOf(c)),null);SwingUtilities.invokeLater(()->{msg.setText("Cliente eliminado.");load.run();});});});
     t.getSelectionModel().addListSelectionListener(e->{if(e.getValueIsAdjusting()||t.getSelectedRow()<0)return;var c=rows.get(t.convertRowIndexToModel(t.getSelectedRow()));doc.setSelectedItem(val(c,"tipo_documento"));number.setText(val(c,"numero_documento"));names.setText(val(c,"nombres"));address.setText(val(c,"direccion"));phone.setText(val(c,"telefono"));email.setText(val(c,"correo"));role.setSelectedItem(val(c,"rol"));});
     reload.addActionListener(e->load.run()); body.add(form,BorderLayout.NORTH);body.add(new JScrollPane(t),BorderLayout.CENTER);body.add(controls,BorderLayout.SOUTH);p.add(body,BorderLayout.CENTER);p.add(msg,BorderLayout.SOUTH);load.run();return p;
+  }
+
+  private static Map<String,Object> clientPayload(JComboBox<String> documentType,JTextField number,JTextField names,
+                                                   JTextField address,JTextField phone,JTextField email,JComboBox<String> role) {
+    return map("tipo_documento",documentType.getSelectedItem(),"numero_documento",number.getText().trim().toUpperCase(Locale.ROOT),
+        "nombres",names.getText().trim().replaceAll("\\s+"," "),"direccion",address.getText().trim(),
+        "telefono",phone.getText().trim(),"correo",email.getText().trim(),"rol",role.getSelectedItem());
+  }
+
+  private static String clientValidationError(String type,String number,String names,String address,String phone,String email,String role) {
+    String documentType=type.trim().toUpperCase(Locale.ROOT),documentNumber=number.trim().toUpperCase(Locale.ROOT);
+    String normalizedNames=names.trim().replaceAll("\\s+"," "),normalizedAddress=address.trim();
+    if(!Set.of("DNI","RUC","CE","PASAPORTE").contains(documentType))return "tipo_documento debe ser DNI, RUC, CE o pasaporte.";
+    if(documentNumber.length()<7||documentNumber.length()>12)return "numero_documento debe tener entre 7 y 12 caracteres.";
+    boolean validDocument=switch(documentType){
+      case "DNI"->documentNumber.matches("\\d{8}")&&!documentNumber.startsWith("00")&&!documentNumber.matches("(\\d)\\1{7}");
+      case "RUC"->isValidRuc(documentNumber);
+      case "CE"->documentNumber.matches("[A-Z0-9]{9,12}");
+      case "PASAPORTE"->documentNumber.matches("[A-Z0-9]{7,12}");
+      default->false;
+    };
+    if(!validDocument||hasObviousDigitSequence(documentNumber))return "numero_documento no cumple las reglas del tipo_documento seleccionado.";
+    String namePattern="^(?=.* )(?!.*(?:^| )[A-Za-zÁÉÍÓÚÜÑáéíóúüñ](?: |$))(?!.*(?iu:([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])\\1{3,}))[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:[-'][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)*(?: [A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:[-'][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)*)+$";
+    if(normalizedNames.length()<2||normalizedNames.length()>100||!normalizedNames.matches(namePattern))
+      return "nombres debe incluir al menos dos nombres válidos (entre 2 y 100 caracteres).";
+    String addressPattern="^(?=.*\\p{L})(?=.*(?:\\p{N}|(?iu:(?:^|\\s)(?:s/n|mz|lt)(?:\\s|$))))(?!.*(?iu:(\\p{L})\\1{6,}))(?!.*(?iu:(?<!\\p{L})(?:asdf|test|ninguna|no\\s+tiene)(?!\\p{L})))[\\p{L}\\p{M}\\p{N} #.,/°-]+$";
+    if(normalizedAddress.length()<8||normalizedAddress.length()>200||!normalizedAddress.matches(addressPattern))
+      return "direccion debe tener entre 8 y 200 caracteres, incluir letras y números o referencias S/N, Mz o Lt, y no contener texto de prueba.";
+    if(phone.trim().length()>30)return "telefono no puede superar 30 caracteres.";
+    String normalizedEmail=email.trim();
+    if(normalizedEmail.length()>254)return "correo no puede superar 254 caracteres.";
+    if(!normalizedEmail.isEmpty()&&!normalizedEmail.matches("^(?!.*\\.\\.)(?!.*,)[^\\s@]{1,64}@[\\w-]+(?:\\.[\\w-]+)*\\.[A-Za-z]{2,}$"))
+      return "correo debe tener un formato válido, sin espacios, comas ni puntos dobles.";
+    if(!Set.of("remitente","destinatario").contains(role))return "rol debe ser remitente o destinatario.";
+    return null;
+  }
+
+  private static boolean isValidRuc(String value) {
+    if(!value.matches("(10|15|17|20)\\d{9}"))return false;
+    int[] weights={5,4,3,2,7,6,5,4,3,2};int sum=0;
+    for(int i=0;i<weights.length;i++)sum+=Character.digit(value.charAt(i),10)*weights[i];
+    return Character.digit(value.charAt(10),10)==(11-(sum%11))%10;
+  }
+
+  private static boolean hasObviousDigitSequence(String value) {
+    if(!value.matches("\\d{8,}"))return false;
+    boolean ascending=true,descending=true;
+    for(int i=1;i<value.length();i++){
+      int previous=Character.digit(value.charAt(i-1),10),current=Character.digit(value.charAt(i),10);
+      ascending&=(current-previous+10)%10==1;descending&=(previous-current+10)%10==1;
+    }
+    boolean repeated=false;
+    for(int period=1;period<=2;period++)if(value.length()>period){
+      boolean matches=true;for(int i=period;i<value.length();i++)if(value.charAt(i)!=value.charAt(i%period)){matches=false;break;}
+      repeated|=matches;
+    }
+    return ascending||descending||repeated;
   }
 
   private JPanel shipmentsPanel() {
@@ -91,36 +153,90 @@ public final class App {
     JPanel content=new JPanel();content.setOpaque(false);content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
     JButton reload=new JButton("Actualizar lista (GET)"); JPanel title=new JPanel(new BorderLayout());title.setOpaque(false);title.add(new JLabel("REGISTRO Y SIMULACIÓN DE PAQUETES"),BorderLayout.WEST);title.add(reload,BorderLayout.EAST);content.add(title);content.add(Box.createVerticalStrut(8));
     JPanel rules=new JPanel(new FlowLayout(FlowLayout.LEFT,16,8));rules.setBackground(Color.WHITE);rules.setBorder(BorderFactory.createTitledBorder("Reglas de despacho y simulación"));
-    rules.add(new JLabel("Peso máximo permitido (kg): 30")); JLabel clientCount=new JLabel("Clientes cargados: 0");clientCount.setForeground(new Color(30,110,80));rules.add(clientCount);content.add(rules);content.add(Box.createVerticalStrut(8));
+    rules.add(new JLabel("Peso máximo permitido (kg): 30"));rules.add(new JLabel("Direcciones: formato validado; geografía no verificada"));JLabel clientCount=new JLabel("Clientes cargados: 0");clientCount.setForeground(new Color(30,110,80));rules.add(clientCount);content.add(rules);content.add(Box.createVerticalStrut(8));
     DefaultComboBoxModel<String> senderModel=new DefaultComboBoxModel<>(), recipientModel=new DefaultComboBoxModel<>();
     JComboBox<String> senders=new JComboBox<>(senderModel), recipients=new JComboBox<>(recipientModel);JTextField senderSearch=new JTextField(),recipientSearch=new JTextField();
     final List<Map<String,Object>> clientRows=new ArrayList<>();
     JPanel people=new JPanel(new GridLayout(0,2,12,6));people.setBackground(Color.WHITE);people.setBorder(BorderFactory.createTitledBorder("Buscador de remitente y destinatario"));
     people.add(labeled("Buscar remitente (nombre, DNI/RUC o UUID)",senderSearch));people.add(labeled("Buscar destinatario (nombre, DNI/RUC o UUID)",recipientSearch));people.add(senders);people.add(recipients);content.add(people);content.add(Box.createVerticalStrut(8));
     JPanel form=new JPanel(new GridLayout(0,4,10,8));form.setOpaque(false);
-    JTextField code=field(form,"Código de paquete","ENV-"+UUID.randomUUID().toString().substring(0,8).toUpperCase());
     JComboBox<String> line=combo(form,"Línea de negocio","Personal","Empresarial","Encomienda","Filatelia");
     JTextField senderId=field(form,"UUID remitente",""),recipientId=field(form,"UUID destinatario",""),origin=field(form,"Origen",""),destination=field(form,"Destino",""),weight=field(form,"Peso paquete (kg)","1.5"),description=field(form,"Contenido / Descripción","");
+    senderId.setEditable(false);recipientId.setEditable(false);
+    origin.setToolTipText("Formato: Av. Brasil 123, Miraflores, Lima, Perú");
+    destination.setToolTipText("Formato: Av. Brasil 123, Miraflores, Lima, Perú");
     senders.addActionListener(e->senderId.setText(selectedClientId(senders.getSelectedItem(),clientRows)));
     recipients.addActionListener(e->recipientId.setText(selectedClientId(recipients.getSelectedItem(),clientRows)));
     content.add(form);
-    JCheckBox force=new JCheckBox("Forzar envío aunque falle una regla local (para probar respuestas del backend)");force.setOpaque(false);content.add(force);
-    JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton add=new JButton("Subir envío (POST)"),simulate=new JButton("Simular envío");add.setBackground(new Color(35,100,160));add.setForeground(Color.WHITE);actions.add(add);actions.add(simulate);content.add(actions);
+    JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton add=new JButton("Subir envío (POST)"),consult=new JButton("Consultar seleccionado (GET)"),simulate=new JButton("Simular envío");add.setBackground(new Color(35,100,160));add.setForeground(Color.WHITE);actions.add(add);actions.add(consult);actions.add(simulate);content.add(actions);
     DefaultTableModel m=model("ID","Línea","Origen","Destino","Peso","Contenido","Estado");JTable t=table(m);JLabel msg=new JLabel(" ");final List<Map<String,Object>> rows=new ArrayList<>();
     JPanel tableBox=new JPanel(new BorderLayout(4,4));tableBox.setOpaque(false);tableBox.setBorder(BorderFactory.createEmptyBorder(8,0,0,0));tableBox.add(new JLabel("Envíos registrados"),BorderLayout.NORTH);tableBox.add(new JScrollPane(t),BorderLayout.CENTER);content.add(tableBox);
     Runnable loadClients=()->runAsync(()->{var result=request("GET","/clientes",null);clientRows.clear();clientRows.addAll(asList(result));SwingUtilities.invokeLater(()->{populateClientChoices(senderModel,clientRows,"remitente",senderSearch.getText());populateClientChoices(recipientModel,clientRows,"destinatario",recipientSearch.getText());clientCount.setText("Clientes cargados: "+clientRows.size());});},error->msg.setText("No se pudieron cargar los clientes para los envíos: "+error));
     senderSearch.getDocument().addDocumentListener(filterListener(()->populateClientChoices(senderModel,clientRows,"remitente",senderSearch.getText())));
     recipientSearch.getDocument().addDocumentListener(filterListener(()->populateClientChoices(recipientModel,clientRows,"destinatario",recipientSearch.getText())));
-    Runnable load=()->runAsync(()->{var result=request("GET","/envios",null);rows.clear();rows.addAll(asList(result));SwingUtilities.invokeLater(()->{m.setRowCount(0);for(var x:rows)m.addRow(new Object[]{shortId(x),val(x,"linea_negocio"),val(x,"origen"),val(x,"destino"),val(x,"peso_kg"),val(x,"contenido"),val(x,"estado")});msg.setText("Envíos cargados: "+rows.size());});},error->msg.setText("No se pudieron cargar los envíos: "+error));
-    java.util.function.BooleanSupplier validate=()->{try{double kg=parseWeight(weight.getText());if(kg<=0||kg>30)throw new IllegalArgumentException("El peso debe ser mayor que cero y no superar 30 kg.");if(senderId.getText().isBlank()||recipientId.getText().isBlank())throw new IllegalArgumentException("Selecciona remitente y destinatario.");if(origin.getText().isBlank()||destination.getText().isBlank())throw new IllegalArgumentException("Completa el origen y el destino.");if(description.getText().isBlank())throw new IllegalArgumentException("La descripción del contenido es obligatoria.");if(senderId.getText().equals(recipientId.getText()))throw new IllegalArgumentException("El remitente y el destinatario deben ser distintos.");msg.setText("Reglas locales correctas. El backend hará la validación definitiva del contenido.");return true;}catch(Exception ex){msg.setText(ex.getMessage());return false;}};
-    simulate.addActionListener(e->{if(validate.getAsBoolean())JOptionPane.showMessageDialog(frame,"El paquete cumple las reglas locales y está listo para enviarse al backend.","Simulación",JOptionPane.INFORMATION_MESSAGE);});
-    add.addActionListener(e->{if(!validate.getAsBoolean()&&!force.isSelected())return;Map<String,Object>d=map("id_remitente",senderId.getText().trim(),"id_destinatario",recipientId.getText().trim(),"origen",origin.getText().trim(),"destino",destination.getText().trim(),"peso_kg",parseWeight(weight.getText()),"contenido",description.getText().trim(),"linea_negocio",line.getSelectedItem());runAsync(()->{request("POST","/envios",d);SwingUtilities.invokeLater(()->{msg.setText("Envío registrado en el backend. Código de referencia: "+code.getText().trim());load.run();});});});
+    Runnable load=()->runAsync(()->{var result=request("GET","/envios",null);rows.clear();rows.addAll(asList(result));SwingUtilities.invokeLater(()->{m.setRowCount(0);for(var x:rows)m.addRow(new Object[]{shortId(x),val(x,"linea_negocio"),val(x,"origen"),val(x,"destino"),val(x,"peso_kg"),val(x,"contenido"),val(x,"estado")});msg.setText("Envíos cargados: "+rows.size());});},error->msg.setText(error));
+    java.util.function.BooleanSupplier validateText=()->{origin.setText(normalizeAddress(origin.getText()));destination.setText(normalizeAddress(destination.getText()));if(origin.getText().length()>150||destination.getText().length()>150){shipmentValidationError(msg,"Origen y destino no pueden superar 150 caracteres.");return false;}String error=addressError(origin.getText());if(error!=null){shipmentValidationError(msg,"Origen: "+error);return false;}error=addressError(destination.getText());if(error!=null){shipmentValidationError(msg,"Destino: "+error);return false;}if(description.getText().trim().isBlank()||description.getText().trim().length()>500||!plausibleText(description.getText(),5)||containsGarbageText(description.getText())){shipmentValidationError(msg,"Contenido inválido; debe tener entre 1 y 500 caracteres e indicar el contenido del paquete.");return false;}return true;};
+    java.util.function.BooleanSupplier validate=()->{try{double kg=parseWeight(weight.getText());if(!Double.isFinite(kg))throw new IllegalArgumentException("El peso debe ser numérico.");if(kg<0.001||kg>30)throw new IllegalArgumentException("El peso debe ser al menos 0.001 kg y no superar 30 kg.");if(senderId.getText().isBlank()||recipientId.getText().isBlank())throw new IllegalArgumentException("Selecciona remitente y destinatario.");if(!isCanonicalUuid(senderId.getText())||!isCanonicalUuid(recipientId.getText()))throw new IllegalArgumentException("Selecciona UUID válidos.");if(senderId.getText().equals(recipientId.getText()))throw new IllegalArgumentException("Remitente y destinatario deben ser distintos.");msg.setText("Reglas locales correctas.");return true;}catch(Exception ex){shipmentValidationError(msg,ex.getMessage());return false;}};
+    simulate.addActionListener(e->{if(validateText.getAsBoolean()&&validate.getAsBoolean())JOptionPane.showMessageDialog(frame,"El paquete cumple las reglas de formato y está listo para enviarse al backend.","Simulación",JOptionPane.INFORMATION_MESSAGE);});
+    add.addActionListener(e->{if(!validateText.getAsBoolean()||!validate.getAsBoolean())return;double kilograms=parseWeight(weight.getText());Map<String,Object>d=map("id_remitente",senderId.getText().trim(),"id_destinatario",recipientId.getText().trim(),"origen",origin.getText().trim(),"destino",destination.getText().trim(),"peso_kg",kilograms,"contenido",description.getText().trim(),"linea_negocio",line.getSelectedItem());runAsync(()->{Map<String,Object> created=asMap(request("POST","/envios",d));String shipmentId=requiredValue(created,"id_envio");SwingUtilities.invokeLater(()->{msg.setText("Envío registrado. ID: "+shipmentId);load.run();});});});
+    consult.addActionListener(e->{int selectedRow=t.getSelectedRow();if(selectedRow<0){showError(msg,"Selecciona un envío de la tabla para consultar.");return;}Map<String,Object> selectedShipment=rows.get(t.convertRowIndexToModel(selectedRow));String id=idOf(selectedShipment);runAsync(()->{Map<String,Object> details=asMap(request("GET","/envios/"+enc(id),null));SwingUtilities.invokeLater(()->{origin.setText(val(details,"origen"));destination.setText(val(details,"destino"));weight.setText(val(details,"peso_kg"));description.setText(val(details,"contenido"));line.setSelectedItem(val(details,"linea_negocio"));senderId.setText(val(details,"id_remitente"));recipientId.setText(val(details,"id_destinatario"));msg.setText("Envío consultado: "+id);});});});
     reload.addActionListener(e->{loadClients.run();load.run();});
     JScrollPane scroll=new JScrollPane(content);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);p.add(scroll,BorderLayout.CENTER);p.add(msg,BorderLayout.SOUTH);loadClients.run();load.run();return p;
   }
 
   private static JPanel labeled(String label,JComponent input){JPanel p=new JPanel(new BorderLayout(3,4));p.setOpaque(false);p.add(new JLabel(label),BorderLayout.NORTH);p.add(input,BorderLayout.CENTER);return p;}
   private static String selectedClientId(Object choice,List<Map<String,Object>> clients){if(choice==null)return "";String value=String.valueOf(choice);for(var c:clients){String label=clientLabel(c);if(label.equals(value))return idOf(c);}return "";}
+  private static boolean isCanonicalUuid(String value){if(value==null)return false;String normalized=value.trim();try{return UUID.fromString(normalized).toString().equalsIgnoreCase(normalized);}catch(IllegalArgumentException ex){return false;}}
+  private void shipmentValidationError(JLabel status,String reason){showError(status,"HTTP 400: "+reason);}
+  private void showError(JLabel status,String text){if(status!=null)status.setText(text);JOptionPane.showMessageDialog(frame,text,"SERPOST",JOptionPane.ERROR_MESSAGE);}
+  private static String normalizeAddress(String value){
+    if(value==null)return "";
+    String normalized=value.trim()
+      .replaceAll("(?iu)\\bAv\\.(?=\\s|,|$)|\\bAv\\b","Avenida")
+      .replaceAll("(?iu)\\bJr\\.(?=\\s|,|$)|\\bJr\\b","Jirón")
+      .replaceAll("(?iu)\\bMz\\.(?=\\s|,|$)|\\bMz\\b","Manzana")
+      .replaceAll("(?iu)\\bLt\\.(?=\\s|,|$)|\\bLt\\b","Lote")
+      .replaceAll("(?iu)\\bDpto\\.(?=\\s|,|$)|\\bDpto\\b","Departamento");
+    return normalized.replaceAll("\\s*,\\s*",", ").replaceAll("\\s+"," ").trim();
+  }
+  private static boolean containsGarbageText(String value){return value.matches("(?iu).*(\\basdf\\b|\\bqwerty\\b|\\bno\\s+s[eé]\\b|\\ben\\s+la\\s+esquina\\b|\\btest\\b|\\bprueba\\b).*");}
+  private static String addressError(String address){
+    String normalized=normalizeAddress(address);
+    if(containsGarbageText(normalized))return "quita texto inválido (ej. «asdf» o «en la esquina»).";
+    if(!plausibleText(normalized,15))return "la dirección contiene texto inválido.";
+    String[] parts=normalized.split(",");
+    if(parts.length<4)return "incluye vía y número, distrito, ciudad y país o código postal.";
+    String street=parts[0].trim();
+    if(!street.matches("(?iu).*\\b(?:calle|avenida|jir[oó]n)\\b.*"))return "indica Calle, Avenida o Jirón.";
+    if(street.matches("(?iu).*\\b\\d{7,}\\b.*"))return "el número exterior parece inválido.";
+    boolean manzana=normalized.matches("(?iu).*\\bmanzana\\s+[\\p{L}\\p{N}-]+.*");
+    boolean lote=normalized.matches("(?iu).*\\blote\\s+[\\p{L}\\p{N}-]+.*");
+    boolean exteriorNumber=street.matches("(?iu).*\\b\\d{1,6}[a-z]?(?:-\\d{1,6})?\\b.*");
+    if(!exteriorNumber&&!(manzana&&lote))return "indica número exterior o manzana y lote.";
+    if(normalized.matches("(?iu).*(\\burbanizaci[oó]n\\b|\\burb\\.(?=\\s|,|$)|\\burb\\b).*")&&!(manzana&&lote))return "la urbanización requiere manzana y lote.";
+    boolean building=normalized.matches("(?iu).*\\b(?:edificio|edif\\.?|torre|condominio|residencial)\\b.*");
+    boolean apartment=normalized.matches("(?iu).*\\b(?:departamento|apartamento|dpto\\.?|apto\\.?|interior|int\\.?)\\s*(?:n[°º.]?\\s*)?[\\p{L}\\p{N}-]+.*");
+    if(building&&!apartment)return "indica el número de departamento del edificio.";
+    if(!plausibleText(street,8))return "la vía o número no parece válido.";
+    if(!plausibleText(parts[parts.length-3].trim(),3)||!plausibleText(parts[parts.length-2].trim(),3))return "indica un distrito y una ciudad válidos.";
+    String countryOrPostal=parts[parts.length-1].trim();
+    if(!countryOrPostal.matches("\\d{4,10}")&&!plausibleText(countryOrPostal,3))return "indica un país o código postal válido.";
+    return null;
+  }
+  private static boolean plausibleText(String value,int minLength){
+    if(value==null)return false;
+    String normalized=value.trim().replaceAll("\\s+"," ");
+    if(normalized.length()<minLength||!normalized.matches("[\\p{L}\\p{M}\\p{N}\\s.,#/'()\\-]+"))return false;
+    String letters=normalized.replaceAll("[^\\p{L}]","").toLowerCase(Locale.ROOT);
+    if(letters.length()<3||!letters.matches("(?s).*[aeiouáéíóúü].*"))return false;
+    for(String word:normalized.split("[^\\p{L}]+"))if(word.length()>=4&&hasRepeatedPattern(word.toLowerCase(Locale.ROOT)))return false;
+    return true;
+  }
+  private static boolean hasRepeatedPattern(String value){
+    if(value.matches(".*(.)\\1{2,}.*"))return true;
+    for(int length=1;length<=3&&length*2<=value.length();length++)if(value.length()%length==0&&value.substring(0,length).repeat(value.length()/length).equals(value))return true;
+    return false;
+  }
   private static String clientLabel(Map<String,Object> c){return val(c,"nombres")+" ("+val(c,"numero_documento")+") ["+shortId(c)+"]";}
   private static void populateClientChoices(DefaultComboBoxModel<String> model,List<Map<String,Object>> clients,String role,String filter){String previous=(String)model.getSelectedItem();model.removeAllElements();String q=filter==null?"":filter.trim().toLowerCase(Locale.ROOT);for(var c:clients){if(!role.equalsIgnoreCase(val(c,"rol")))continue;String label=clientLabel(c);if(q.isEmpty()||label.toLowerCase(Locale.ROOT).contains(q)||idOf(c).toLowerCase(Locale.ROOT).contains(q))model.addElement(label);}for(int i=0;i<model.getSize();i++)if(Objects.equals(previous,model.getElementAt(i))){model.setSelectedItem(previous);break;}}
   private static javax.swing.event.DocumentListener filterListener(Runnable action){return new javax.swing.event.DocumentListener(){public void insertUpdate(javax.swing.event.DocumentEvent e){action.run();}public void removeUpdate(javax.swing.event.DocumentEvent e){action.run();}public void changedUpdate(javax.swing.event.DocumentEvent e){action.run();}};}
@@ -144,28 +260,46 @@ public final class App {
     Runnable updateSelection=()->{Object selected=shipments.getSelectedItem();if(selected==null){business.setText("");weight.setText("");origin.setText("");destination.setText("");return;}String label=String.valueOf(selected);for(var shipment:rows)if(shipmentLabel(shipment).equals(label)){business.setText(val(shipment,"linea_negocio"));weight.setText(val(shipment,"peso_kg"));origin.setText(val(shipment,"origen"));destination.setText(val(shipment,"destino"));break;}};
     shipments.addActionListener(e->updateSelection.run());table.getSelectionModel().addListSelectionListener(e->{if(!e.getValueIsAdjusting()&&table.getSelectedRow()>=0){int row=table.convertRowIndexToModel(table.getSelectedRow());if(row<rows.size()){String id=idOf(rows.get(row));for(int i=0;i<shipmentModel.getSize();i++)if(shipmentModel.getElementAt(i).startsWith(id)){shipments.setSelectedIndex(i);break;}}}});
     Runnable load=()->runAsync(()->{var response=request("GET","/envios",null);rows.clear();rows.addAll(asList(response));for(var item:rows)restoreQuote(item);SwingUtilities.invokeLater(()->{model.setRowCount(0);shipmentModel.removeAllElements();int count=0;for(var item:rows){String id=idOf(item),state=val(item,"estado");QuoteData quote=QUOTES.get(id);if(quote==null)count++;model.addRow(new Object[]{id,val(item,"destino"),val(item,"peso_kg")+" kg",state,quote==null?"Pendiente":money(quote.total(),quote.currency())});shipmentModel.addElement(shipmentLabel(item));}pending.setText(count+" pendientes");updateSelection.run();msg.setText("Envíos cargados: "+rows.size());});},error->msg.setText("No se pudieron cargar los envíos: "+error));
-    calculate.addActionListener(e->{Object chosen=shipments.getSelectedItem();if(chosen==null){msg.setText("Selecciona un envío antes de calcular la tarifa.");return;}Map<String,Object> selectedShipment=null;for(var item:rows)if(shipmentLabel(item).equals(String.valueOf(chosen))){selectedShipment=item;break;}if(selectedShipment==null){msg.setText("Actualiza la lista y vuelve a seleccionar el envío.");return;}double kg;try{kg=parseWeight(val(selectedShipment,"peso_kg"));if(kg<=0)throw new IllegalArgumentException("El peso debe ser mayor que cero.");if(val(selectedShipment,"linea_negocio").isBlank()||val(selectedShipment,"origen").isBlank()||val(selectedShipment,"destino").isBlank())throw new IllegalArgumentException("El envío debe tener línea de negocio, origen y destino.");}catch(Exception ex){msg.setText("Datos de entrada inválidos: "+ex.getMessage());return;}String serviceType=String.valueOf(service.getSelectedItem());Map<String,Object> payload=map("linea_negocio",val(selectedShipment,"linea_negocio"),"peso_kg",kg,"origen",val(selectedShipment,"origen"),"destino",val(selectedShipment,"destino"),"tipo_servicio",serviceType);String id=idOf(selectedShipment);calculate.setEnabled(false);validity.setText("Consultando POST /tarifas/calculos…");msg.setText("El servicio está calculando y guardando el desglose de tarifa.");Map<String,Object> shipmentForQuote=selectedShipment;runAsync(()->{Object response=request("POST","/tarifas/calculos",payload);Map<String,Object> breakdown=asMap(response);QuoteData quote=new QuoteData(numberValue(breakdown,"tarifa_base"),numberValue(breakdown,"recargos"),numberValue(breakdown,"igv"),numberValue(breakdown,"tarifa_total"),requiredValue(breakdown,"moneda"),val(shipmentForQuote,"linea_negocio"),serviceType,kg,val(shipmentForQuote,"origen"),val(shipmentForQuote,"destino"),java.time.LocalDate.now().toString());Map<String,Object> persistence=map("servicio",serviceType,"tarifa_base",quote.base(),"recargos",quote.surcharges(),"igv",quote.vat(),"tarifa_total",quote.total(),"moneda",quote.currency(),"fecha_cotizacion",java.time.Instant.now().toString());request("PUT","/envios/"+enc(id)+"/tarifa",persistence);saveQuote(id,quote);SwingUtilities.invokeLater(()->{validity.setText("Tarifa calculada, aplicada y guardada en el envío");validity.setForeground(new Color(30,110,80));subtotal.setText("Tarifa base: "+money(quote.base(),quote.currency()));surcharges.setText("Recargos: "+money(quote.surcharges(),quote.currency()));vat.setText("IGV: "+money(quote.vat(),quote.currency()));total.setText("Tarifa total: "+money(quote.total(),quote.currency()));int index=rows.indexOf(shipmentForQuote);if(index>=0)model.setValueAt(money(quote.total(),quote.currency()),index,4);for(Runnable refresh:RECEIPT_REFRESHERS)refresh.run();int pendingCount=0;for(var item:rows)if(!QUOTES.containsKey(idOf(item)))pendingCount++;pending.setText(pendingCount+" pendientes");msg.setText("Tarifa y boleta guardadas en el backend. Ya puedes registrar el pago y continuar a la Guía.");calculate.setEnabled(true);});},error->{validity.setText("No se pudo calcular y guardar la tarifa");validity.setForeground(Color.RED);msg.setText(friendlyTariffError(error,payload));calculate.setEnabled(true);});});
+    calculate.addActionListener(e->{Object chosen=shipments.getSelectedItem();if(chosen==null){showError(msg,"Selecciona un envío antes de calcular la tarifa.");return;}Map<String,Object> selectedShipment=null;for(var item:rows)if(shipmentLabel(item).equals(String.valueOf(chosen))){selectedShipment=item;break;}if(selectedShipment==null){showError(msg,"Actualiza la lista y vuelve a seleccionar el envío.");return;}double kg;try{kg=parseWeight(val(selectedShipment,"peso_kg"));if(!Double.isFinite(kg)||kg<=0)throw new IllegalArgumentException("peso no positivo");if(val(selectedShipment,"linea_negocio").isBlank()||val(selectedShipment,"origen").isBlank()||val(selectedShipment,"destino").isBlank())throw new IllegalArgumentException("campo faltante");}catch(Exception ex){showError(msg,"HTTP 400: Datos inválidos (peso no positivo o campo faltante).");return;}String serviceType=String.valueOf(service.getSelectedItem());Map<String,Object> payload=map("linea_negocio",val(selectedShipment,"linea_negocio"),"peso_kg",kg,"origen",val(selectedShipment,"origen"),"destino",val(selectedShipment,"destino"),"tipo_servicio",serviceType);String id=idOf(selectedShipment);calculate.setEnabled(false);validity.setText("Consultando POST /tarifas/calculos…");msg.setText("El servicio está calculando y guardando el desglose de tarifa.");Map<String,Object> shipmentForQuote=selectedShipment;runAsync(()->{Object response=request("POST","/tarifas/calculos",payload);Map<String,Object> breakdown=asMap(response);QuoteData quote=new QuoteData(numberValue(breakdown,"tarifa_base"),numberValue(breakdown,"recargos"),numberValue(breakdown,"igv"),numberValue(breakdown,"tarifa_total"),requiredValue(breakdown,"moneda"),val(shipmentForQuote,"linea_negocio"),serviceType,kg,val(shipmentForQuote,"origen"),val(shipmentForQuote,"destino"),java.time.LocalDate.now().toString());Map<String,Object> persistence=map("servicio",serviceType,"tarifa_base",quote.base(),"recargos",quote.surcharges(),"igv",quote.vat(),"tarifa_total",quote.total(),"moneda",quote.currency(),"fecha_cotizacion",java.time.Instant.now().toString());request("PUT","/envios/"+enc(id)+"/tarifa",persistence);saveQuote(id,quote);SwingUtilities.invokeLater(()->{validity.setText("Tarifa calculada, aplicada y guardada en el envío");validity.setForeground(new Color(30,110,80));subtotal.setText("Tarifa base: "+money(quote.base(),quote.currency()));surcharges.setText("Recargos: "+money(quote.surcharges(),quote.currency()));vat.setText("IGV: "+money(quote.vat(),quote.currency()));total.setText("Tarifa total: "+money(quote.total(),quote.currency()));int index=rows.indexOf(shipmentForQuote);if(index>=0)model.setValueAt(money(quote.total(),quote.currency()),index,4);for(Runnable refresh:RECEIPT_REFRESHERS)refresh.run();int pendingCount=0;for(var item:rows)if(!QUOTES.containsKey(idOf(item)))pendingCount++;pending.setText(pendingCount+" pendientes");msg.setText("Tarifa y boleta guardadas en el backend. Ya puedes registrar el pago y continuar a la Guía.");calculate.setEnabled(true);});},error->{validity.setText("No se pudo calcular y guardar la tarifa");validity.setForeground(Color.RED);msg.setText(friendlyTariffError(error));calculate.setEnabled(true);});});
     reload.addActionListener(e->load.run());JScrollPane scroll=new JScrollPane(content);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);p.add(scroll,BorderLayout.CENTER);p.add(msg,BorderLayout.SOUTH);load.run();return p;
   }
 
   private static String shipmentLabel(Map<String,Object> item){return idOf(item)+" · "+val(item,"peso_kg")+" kg · "+val(item,"destino")+" ["+val(item,"estado")+"]";}
 
+  private JPanel cobrosPanel(){
+    JPanel p=page("Servicio RegistrarCobro","Registra y consulta el estado de los pagos de un envío mediante el servicio de Cobros.");
+    JPanel content=new JPanel();content.setOpaque(false);content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
+    JPanel selection=new JPanel(new BorderLayout(8,6));selection.setBackground(Color.WHITE);selection.setBorder(BorderFactory.createTitledBorder("Envío asociado al cobro"));JComboBox<String> shipmentsBox=new JComboBox<>();JButton reload=new JButton("Actualizar envíos (GET)");selection.add(shipmentsBox,BorderLayout.CENTER);selection.add(reload,BorderLayout.EAST);content.add(selection);content.add(Box.createVerticalStrut(8));
+    JPanel form=new JPanel(new GridLayout(0,2,10,8));form.setBackground(Color.WHITE);form.setBorder(BorderFactory.createTitledBorder("Entrada · POST /cobros"));JTextField shipmentId= new JTextField(),amount=new JTextField(),currency=new JTextField();JComboBox<String> method= new JComboBox<>(new String[]{"efectivo","tarjeta","transferencia"});JTextField reference=new JTextField();shipmentId.setEditable(false);form.add(labeled("id_envio (UUID obligatorio)",shipmentId));form.add(labeled("monto (> 0)",amount));form.add(labeled("moneda (obligatoria)",currency));form.add(labeled("medio_pago",method));form.add(labeled("referencia_operacion (requerida en pagos digitales)",reference));content.add(form);content.add(Box.createVerticalStrut(8));
+    JTextArea rules=new JTextArea("Reglas del servicio\n• id_envio: UUID obligatorio; selecciona un envío existente.\n• monto: número mayor que 0.\n• moneda: texto obligatorio; se completa con la tarifa cuando está disponible.\n• medio_pago: efectivo, tarjeta o transferencia.\n• referencia_operacion: obligatoria para tarjeta y transferencia; opcional para efectivo.\n• La respuesta del servicio confirma estado_pago (aprobado o rechazado) y fecha_hora (ISO 8601).");
+    rules.setEditable(false);rules.setLineWrap(true);rules.setWrapStyleWord(true);rules.setBackground(new Color(248,250,252));rules.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createTitledBorder("Reglas de validación"),new EmptyBorder(6,8,6,8)));content.add(rules);content.add(Box.createVerticalStrut(8));
+    JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton register=new JButton("Registrar cobro (POST)"),consult=new JButton("Consultar cobro (GET)");JTextField cobroId=new JTextField(22);actions.add(register);actions.add(new JLabel("id_cobro:"));actions.add(cobroId);actions.add(consult);content.add(actions);
+    JPanel result=new JPanel(new GridLayout(0,1,5,5));result.setBackground(Color.WHITE);result.setBorder(BorderFactory.createTitledBorder("Salida del servicio"));JLabel resultId=new JLabel("id_cobro: —"),resultState=new JLabel("estado_pago: —"),resultDate=new JLabel("fecha_hora: —");result.add(resultId);result.add(resultState);result.add(resultDate);content.add(result);
+    JLabel status=new JLabel("Selecciona un envío para preparar el registro.");content.add(Box.createVerticalStrut(8));content.add(status);
+    List<Map<String,Object>> shipmentRows=new ArrayList<>();
+    Runnable updateSelection=()->{Object selected=shipmentsBox.getSelectedItem();Map<String,Object> shipment=null;if(selected!=null)for(var item:shipmentRows)if(shipmentLabel(item).equals(String.valueOf(selected))){shipment=item;break;}if(shipment==null){shipmentId.setText("");amount.setText("");currency.setText("");cobroId.setText("");resultId.setText("id_cobro: —");resultState.setText("estado_pago: —");resultDate.setText("fecha_hora: —");register.setEnabled(false);return;}String id=idOf(shipment);shipmentId.setText(id);QuoteData quote=loadQuote(id);if(quote!=null){amount.setText(String.format(Locale.US,"%.2f",quote.total()));currency.setText(quote.currency());}else{amount.setText("");currency.setText("");}PaymentData payment=loadPayment(id);cobroId.setText(payment==null?"":payment.id());resultId.setText("id_cobro: "+(payment==null?"—":payment.id()));resultState.setText("estado_pago: "+(payment==null?"—":payment.status()));resultState.setForeground(payment!=null&&payment.approved()?new Color(30,110,80):payment==null?Color.BLACK:Color.RED);resultDate.setText("fecha_hora: "+(payment==null||payment.date()==null?"—":payment.date()));register.setEnabled(payment==null||!payment.approved());};
+    shipmentsBox.addActionListener(e->updateSelection.run());
+    Runnable load=()->runAsync(()->{List<Map<String,Object>> data=asList(request("GET","/envios",null));for(var item:data)restoreQuote(item);shipmentRows.clear();shipmentRows.addAll(data);SwingUtilities.invokeLater(()->{shipmentsBox.removeAllItems();for(var item:shipmentRows)shipmentsBox.addItem(shipmentLabel(item));updateSelection.run();status.setText("Envíos cargados: "+shipmentRows.size()+". Selecciona uno para registrar o consultar su cobro.");});},error->status.setText("No se pudieron cargar los envíos: "+error));
+    register.addActionListener(e->{String id=shipmentId.getText().trim(),amountText=amount.getText().trim(),currencyValue=currency.getText().trim(),paymentMethod=String.valueOf(method.getSelectedItem()),referenceValue=reference.getText().trim();if(!isCanonicalUuid(id)){showError(status,"HTTP 400: id_envio debe ser un UUID válido.");return;}double paymentAmount;try{paymentAmount=parseWeight(amountText);if(!Double.isFinite(paymentAmount)||paymentAmount<=0)throw new NumberFormatException();}catch(NumberFormatException ex){showError(status,"HTTP 400: monto debe ser numérico y mayor que 0.");return;}if(!currencyValue.matches("[A-Za-z]{3}")){showError(status,"HTTP 400: moneda debe ser un código de 3 letras.");return;}if(!Set.of("efectivo","tarjeta","transferencia").contains(paymentMethod)){showError(status,"HTTP 400: medio_pago debe ser efectivo, tarjeta o transferencia.");return;}if(referenceValue.length()>100){showError(status,"HTTP 400: referencia_operacion no puede superar 100 caracteres.");return;}if(!paymentMethod.equals("efectivo")&&referenceValue.isBlank()){showError(status,"HTTP 400: referencia_operacion es obligatoria para pagos digitales.");return;}String normalizedCurrency=currencyValue.toUpperCase(Locale.ROOT);Map<String,Object> payload=map("id_envio",id,"monto",paymentAmount,"moneda",normalizedCurrency,"medio_pago",paymentMethod,"referencia_operacion",referenceValue.isBlank()?null:referenceValue);register.setEnabled(false);status.setText("Registrando cobro en POST /cobros; esperando confirmación del servicio…");runAsync(()->{Map<String,Object> response=asMap(request("POST","/cobros",payload));PaymentData payment=new PaymentData(requiredValue(response,"id_cobro"),requiredValue(response,"estado_pago"),paymentMethod,paymentAmount,normalizedCurrency,requiredValue(response,"fecha_hora"));savePayment(id,payment);SwingUtilities.invokeLater(()->{cobroId.setText(payment.id());resultId.setText("id_cobro: "+payment.id());resultState.setText("estado_pago: "+payment.status());resultState.setForeground(payment.approved()?new Color(30,110,80):Color.RED);resultDate.setText("fecha_hora: "+payment.date());if(payment.approved())status.setText("Cobro aprobado. Regresa a Boleta para continuar a Guía.");else showError(status,"HTTP 422: Pago rechazado por la pasarela o el banco; no se habilita la emisión de la guía.");for(Runnable refresh:RECEIPT_REFRESHERS)refresh.run();register.setEnabled(!payment.approved());});},error->{status.setText(friendlyPaymentError(error));register.setEnabled(true);});});
+    consult.addActionListener(e->{String shipment=idOfSelectedShipment(shipmentsBox,shipmentRows),id=cobroId.getText().trim();if(shipment.isBlank()){showError(status,"Selecciona el envío asociado al cobro.");return;}if(id.isBlank()){showError(status,"Ingresa el id_cobro que deseas consultar.");return;}if(!isCanonicalUuid(id)){showError(status,"HTTP 400: id_cobro debe ser un UUID válido.");return;}String selectedMethod=String.valueOf(method.getSelectedItem()),currencyValue=currency.getText().trim();consult.setEnabled(false);status.setText("Consultando GET /cobros/"+id+"…");String selectedShipmentId=shipment;runAsync(()->{Map<String,Object> response=asMap(request("GET","/cobros/"+enc(id),null));PaymentData previous=loadPayment(selectedShipmentId);boolean same=previous!=null&&previous.id().equals(id);PaymentData payment=new PaymentData(requiredValue(response,"id_cobro"),requiredValue(response,"estado_pago"),same?previous.method():selectedMethod,same?previous.amount():0d,same?previous.currency():currencyValue,requiredValue(response,"fecha_hora"));savePayment(selectedShipmentId,payment);SwingUtilities.invokeLater(()->{cobroId.setText(payment.id());resultId.setText("id_cobro: "+payment.id());resultState.setText("estado_pago: "+payment.status());resultState.setForeground(payment.approved()?new Color(30,110,80):Color.RED);resultDate.setText("fecha_hora: "+payment.date());status.setText("Estado consultado: "+payment.status()+".");for(Runnable refresh:RECEIPT_REFRESHERS)refresh.run();register.setEnabled(!payment.approved());consult.setEnabled(true);});},error->{status.setText(friendlyPaymentError(error));consult.setEnabled(true);});});
+    reload.addActionListener(e->load.run());JScrollPane scroll=new JScrollPane(content);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);p.add(scroll,BorderLayout.CENTER);p.add(status,BorderLayout.SOUTH);load.run();return p;
+  }
+  private static String idOfSelectedShipment(JComboBox<String> choices,List<Map<String,Object>> shipments){Object selected=choices.getSelectedItem();if(selected==null)return "";for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected)))return idOf(item);return "";}
+
   private JPanel receiptPanel(){
-    JPanel p=page("Boleta de servicio","Comprobante de la tarifa y registro del pago del envío.");
+    JPanel p=page("Boleta de servicio","Comprobante de la tarifa aplicada al envío.");
     JPanel content=new JPanel();content.setOpaque(false);content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
     JPanel selector=new JPanel(new BorderLayout(8,6));selector.setBackground(Color.WHITE);selector.setBorder(BorderFactory.createTitledBorder("Seleccionar envío cotizado"));JComboBox<String> choices=new JComboBox<>();JButton reload=new JButton("Actualizar lista (GET)");selector.add(choices,BorderLayout.CENTER);selector.add(reload,BorderLayout.EAST);content.add(selector);content.add(Box.createVerticalStrut(12));
     JPanel invoice=new JPanel(new BorderLayout(10,15));invoice.setBackground(Color.WHITE);invoice.setBorder(new EmptyBorder(18,18,18,18));
-    JPanel invoiceHeading=new JPanel(new BorderLayout());invoiceHeading.setOpaque(false);JPanel title=new JPanel(new GridLayout(0,1,3,3));title.setOpaque(false);JLabel caption=new JLabel("COMPROBANTE DE TARIFA");caption.setForeground(new Color(87,100,112));JLabel number=new JLabel("Boleta N° —");number.setFont(number.getFont().deriveFont(Font.BOLD,16f));title.add(caption);title.add(number);JButton continueGuide=new JButton("Continuar a Guía");continueGuide.setEnabled(false);continueGuide.setToolTipText("Registra primero un pago aprobado.");invoiceHeading.add(title,BorderLayout.WEST);invoiceHeading.add(continueGuide,BorderLayout.EAST);invoice.add(invoiceHeading,BorderLayout.NORTH);
+    JPanel invoiceHeading=new JPanel(new BorderLayout());invoiceHeading.setOpaque(false);JPanel title=new JPanel(new GridLayout(0,1,3,3));title.setOpaque(false);JLabel caption=new JLabel("COMPROBANTE DE TARIFA");caption.setForeground(new Color(87,100,112));JLabel number=new JLabel("Boleta N° —");number.setFont(number.getFont().deriveFont(Font.BOLD,16f));title.add(caption);title.add(number);JButton continueGuide=new JButton("Continuar a Guía");continueGuide.setEnabled(false);continueGuide.setToolTipText("Registra primero un pago aprobado desde la pestaña Cobro.");invoiceHeading.add(title,BorderLayout.WEST);invoiceHeading.add(continueGuide,BorderLayout.EAST);invoice.add(invoiceHeading,BorderLayout.NORTH);
     JPanel details=new JPanel(new GridLayout(1,4,18,8));details.setOpaque(false);JLabel customer=new JLabel("Cliente: —"),date=new JLabel("Fecha: —"),route=new JLabel("Ruta: —"),service=new JLabel("Servicio: —");for(JLabel label:List.of(customer,date,route,service)){label.setVerticalAlignment(SwingConstants.TOP);label.setPreferredSize(new Dimension(180,90));details.add(label);}invoice.add(details,BorderLayout.CENTER);
     JPanel totals=new JPanel(new GridLayout(0,1,6,6));totals.setBackground(new Color(248,250,252));totals.setBorder(new EmptyBorder(16,12,16,12));JLabel subtotal=new JLabel("Tarifa base: —"),surcharges=new JLabel("Recargos: —"),vat=new JLabel("IGV: —"),total=new JLabel("Tarifa total: —");for(JLabel label:List.of(subtotal,surcharges,vat,total)){label.setFont(label.getFont().deriveFont(15f));totals.add(label);}invoice.add(totals,BorderLayout.SOUTH);content.add(invoice);
     JLabel paymentStatus=new JLabel("Pago: pendiente");content.add(Box.createVerticalStrut(8));content.add(paymentStatus);
-    JPanel paymentForm=new JPanel(new FlowLayout(FlowLayout.LEFT,8,6));paymentForm.setBackground(Color.WHITE);paymentForm.setBorder(BorderFactory.createTitledBorder("Registrar pago (POST /cobros)"));JComboBox<String> paymentMethod=new JComboBox<>(new String[]{"efectivo","tarjeta","transferencia"});JTextField paymentReference=new JTextField(16),paymentId=new JTextField(22);JButton registerPayment=new JButton("Registrar pago"),consultPayment=new JButton("Consultar pago (GET)");paymentForm.add(new JLabel("Medio:"));paymentForm.add(paymentMethod);paymentForm.add(new JLabel("Referencia (tarjeta/transferencia):"));paymentForm.add(paymentReference);paymentForm.add(registerPayment);paymentForm.add(new JLabel("ID de cobro:"));paymentForm.add(paymentId);paymentForm.add(consultPayment);content.add(paymentForm);
-    JLabel status=new JLabel("Selecciona un envío con tarifa calculada.");content.add(Box.createVerticalStrut(8));content.add(status);
+    JLabel status=new JLabel("Selecciona un envío con tarifa calculada.");
     List<Map<String,Object>> shipments=new ArrayList<>(),clients=new ArrayList<>();
-    Runnable showSelected=()->{Object selected=choices.getSelectedItem();if(selected==null){number.setText("Boleta N° —");customer.setText("Cliente: —");date.setText("Fecha: —");route.setText("Ruta: —");service.setText("Servicio: —");subtotal.setText("Tarifa base: —");surcharges.setText("Recargos: —");vat.setText("IGV: —");total.setText("Tarifa total: —");paymentStatus.setText("Pago: pendiente");status.setText("No hay envíos cargados.");continueGuide.setEnabled(false);registerPayment.setEnabled(false);return;}Map<String,Object> shipment=null;for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected))){shipment=item;break;}if(shipment==null)return;String id=idOf(shipment),shortCode=id.length()>8?id.substring(0,8).toUpperCase(Locale.ROOT):id.toUpperCase(Locale.ROOT);number.setText("Boleta N° BOL-"+shortCode);String senderName=clientDescription(clients,val(shipment,"id_remitente")),recipientName=clientDescription(clients,val(shipment,"id_destinatario"));customer.setText("<html><b>Cliente:</b> "+html(senderName)+" → "+html(recipientName)+"</html>");route.setText("<html><b>Ruta:</b> "+html(val(shipment,"origen"))+" → "+html(val(shipment,"destino"))+"</html>");QuoteData quote=loadQuote(id);PaymentData payment=loadPayment(id);if(payment!=null)paymentId.setText(payment.id());boolean paid=payment!=null&&payment.approved();continueGuide.setEnabled(quote!=null&&paid);registerPayment.setEnabled(quote!=null&&!paid);if(payment==null){paymentStatus.setText("Pago: pendiente");}else{paymentStatus.setText("Pago: "+html(payment.status())+" · Cobro "+html(payment.id())+(payment.date()==null?"":" · "+html(payment.date())));paymentStatus.setForeground(paid?new Color(30,110,80):Color.RED);}if(quote==null){date.setText("<html><b>Fecha:</b> —</html>");service.setText("<html><b>Servicio:</b> "+html(val(shipment,"linea_negocio"))+" ("+html(val(shipment,"peso_kg"))+" kg)</html>");subtotal.setText("Tarifa base: Pendiente de cálculo");surcharges.setText("Recargos: Pendiente");vat.setText("IGV: Pendiente");total.setText("Tarifa total: Pendiente");status.setText("Calcula y aplica la tarifa para habilitar el cobro.");}else{date.setText("<html><b>Fecha:</b> "+html(quote.appliedDate())+"</html>");service.setText("<html><b>Servicio:</b> "+html(quote.service())+" · "+html(quote.businessLine())+" · "+String.format(Locale.US,"%.2f",quote.weight())+" kg</html>");subtotal.setText("Tarifa base: "+money(quote.base(),quote.currency()));surcharges.setText("Recargos: "+money(quote.surcharges(),quote.currency()));vat.setText("IGV: "+money(quote.vat(),quote.currency()));total.setText("Tarifa total: "+money(quote.total(),quote.currency()));status.setText(paid?"Pago aprobado. Continúa a Guía para emitir el código de rastreo.":"Registra el pago para emitir la guía.");}};
+    Runnable showSelected=()->{Object selected=choices.getSelectedItem();if(selected==null){number.setText("Boleta N° —");customer.setText("Cliente: —");date.setText("Fecha: —");route.setText("Ruta: —");service.setText("Servicio: —");subtotal.setText("Tarifa base: —");surcharges.setText("Recargos: —");vat.setText("IGV: —");total.setText("Tarifa total: —");paymentStatus.setText("Pago: pendiente");paymentStatus.setForeground(Color.BLACK);status.setText("No hay envíos cargados.");continueGuide.setEnabled(false);return;}Map<String,Object> shipment=null;for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected))){shipment=item;break;}if(shipment==null)return;String id=idOf(shipment),shortCode=id.length()>8?id.substring(0,8).toUpperCase(Locale.ROOT):id.toUpperCase(Locale.ROOT);number.setText("Boleta N° BOL-"+shortCode);String senderName=clientDescription(clients,val(shipment,"id_remitente")),recipientName=clientDescription(clients,val(shipment,"id_destinatario"));customer.setText("<html><b>Cliente:</b> "+html(senderName)+" → "+html(recipientName)+"</html>");route.setText("<html><b>Ruta:</b> "+html(val(shipment,"origen"))+" → "+html(val(shipment,"destino"))+"</html>");QuoteData quote=loadQuote(id);PaymentData payment=loadPayment(id);boolean paid=payment!=null&&payment.approved();continueGuide.setEnabled(quote!=null&&paid);if(payment==null){paymentStatus.setText("Pago: pendiente");paymentStatus.setForeground(Color.BLACK);}else{paymentStatus.setText("Pago: "+html(payment.status())+" · Cobro "+html(payment.id())+(payment.date()==null?"":" · "+html(payment.date())));paymentStatus.setForeground(paid?new Color(30,110,80):Color.RED);}if(quote==null){date.setText("<html><b>Fecha:</b> —</html>");service.setText("<html><b>Servicio:</b> "+html(val(shipment,"linea_negocio"))+" ("+html(val(shipment,"peso_kg"))+" kg)</html>");subtotal.setText("Tarifa base: Pendiente de cálculo");surcharges.setText("Recargos: Pendiente");vat.setText("IGV: Pendiente");total.setText("Tarifa total: Pendiente");status.setText("Calcula y aplica la tarifa; después, registra el pago en la pestaña Cobro.");}else{date.setText("<html><b>Fecha:</b> "+html(quote.appliedDate())+"</html>");service.setText("<html><b>Servicio:</b> "+html(quote.service())+" · "+html(quote.businessLine())+" · "+String.format(Locale.US,"%.2f",quote.weight())+" kg</html>");subtotal.setText("Tarifa base: "+money(quote.base(),quote.currency()));surcharges.setText("Recargos: "+money(quote.surcharges(),quote.currency()));vat.setText("IGV: "+money(quote.vat(),quote.currency()));total.setText("Tarifa total: "+money(quote.total(),quote.currency()));status.setText(paid?"Pago aprobado. Continúa a Guía para emitir el código de rastreo.":"Registra el pago desde la pestaña Cobro para emitir la guía.");}};
     choices.addActionListener(e->showSelected.run());
-    registerPayment.addActionListener(e->{Object selected=choices.getSelectedItem();if(selected==null)return;Map<String,Object> shipment=null;for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected))){shipment=item;break;}if(shipment==null)return;String shipmentId=idOf(shipment);QuoteData quote=loadQuote(shipmentId);if(quote==null){status.setText("No existe una tarifa aplicada para este envío.");return;}String method=String.valueOf(paymentMethod.getSelectedItem()),reference=paymentReference.getText().trim();if((method.equals("tarjeta")||method.equals("transferencia"))&&reference.isBlank()){status.setText("Ingresa la referencia de la operación para pagos con tarjeta o transferencia.");return;}Map<String,Object> payload=map("id_envio",shipmentId,"monto",quote.total(),"moneda",quote.currency(),"medio_pago",method,"referencia_operacion",reference.isBlank()?null:reference);registerPayment.setEnabled(false);status.setText("Registrando el cobro en el servicio…");runAsync(()->{Map<String,Object> response=asMap(request("POST","/cobros",payload));PaymentData payment=new PaymentData(requiredValue(response,"id_cobro"),requiredValue(response,"estado_pago"),method,quote.total(),quote.currency(),val(response,"fecha_hora"));if(!payment.approved())throw new IllegalStateException("HTTP 422: el servicio no aprobó el pago.");savePayment(shipmentId,payment);SwingUtilities.invokeLater(()->{showSelected.run();status.setText("Pago aprobado y asociado a la boleta. Ya puedes generar la guía.");});},error->{status.setText(friendlyPaymentError(error));registerPayment.setEnabled(true);});});
-    consultPayment.addActionListener(e->{Object selected=choices.getSelectedItem();if(selected==null){status.setText("Selecciona un envío para consultar su cobro.");return;}String shipmentId="";for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected))){shipmentId=idOf(item);break;}if(shipmentId.isBlank())return;String cobroId=paymentId.getText().trim();if(cobroId.isBlank()){status.setText("Ingresa el ID de cobro que deseas consultar.");return;}PaymentData previous=loadPayment(shipmentId);QuoteData quote=loadQuote(shipmentId);consultPayment.setEnabled(false);status.setText("Consultando GET /cobros/"+cobroId+"…");String currentShipmentId=shipmentId;runAsync(()->{Map<String,Object> response=asMap(request("GET","/cobros/"+enc(cobroId),null));String method=previous!=null&&previous.id().equals(cobroId)?previous.method():"consultado";double amount=previous!=null&&previous.id().equals(cobroId)?previous.amount():(quote==null?0:quote.total());String currency=previous!=null&&previous.id().equals(cobroId)?previous.currency():(quote==null?"":quote.currency());PaymentData payment=new PaymentData(requiredValue(response,"id_cobro"),requiredValue(response,"estado_pago"),method,amount,currency,val(response,"fecha_hora"));savePayment(currentShipmentId,payment);SwingUtilities.invokeLater(()->{paymentId.setText(payment.id());showSelected.run();status.setText("Estado consultado: "+payment.status()+". Fecha: "+payment.date()+".");});},error->{status.setText(friendlyPaymentError(error));consultPayment.setEnabled(true);});});    continueGuide.addActionListener(e->{Object selected=choices.getSelectedItem();if(selected==null)return;for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected))){String id=idOf(item);PaymentData payment=loadPayment(id);if(payment==null||!payment.approved()){status.setText("La guía solo se puede emitir con un pago aprobado.");return;}selectedGuideId=id;selectedGuideCobroId=payment.id();refreshGuide.run();tabs.setSelectedComponent(guideTab);break;}});
+    continueGuide.addActionListener(e->{Object selected=choices.getSelectedItem();if(selected==null){showError(status,"Selecciona un envío para continuar a la guía.");return;}for(var item:shipments)if(shipmentLabel(item).equals(String.valueOf(selected))){String id=idOf(item);PaymentData payment=loadPayment(id);if(payment==null||!payment.approved()){showError(status,"HTTP 422: La guía solo se puede emitir con un pago aprobado.");return;}selectedGuideId=id;selectedGuideCobroId=payment.id();refreshGuide.run();tabs.setSelectedComponent(guideTab);break;}});
     RECEIPT_REFRESHERS.add(showSelected);
     Runnable load=()->runAsync(()->{var shipmentData=asList(request("GET","/envios",null));var clientData=asList(request("GET","/clientes",null));shipments.clear();shipments.addAll(shipmentData);for(var item:shipments){restoreQuote(item);loadPayment(idOf(item));}clients.clear();clients.addAll(clientData);SwingUtilities.invokeLater(()->{choices.removeAllItems();for(var item:shipments)choices.addItem(shipmentLabel(item));showSelected.run();});},error->status.setText("No se pudieron cargar datos para la boleta: "+error));
     reload.addActionListener(e->load.run());JScrollPane scroll=new JScrollPane(content);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);p.add(scroll,BorderLayout.CENTER);p.add(status,BorderLayout.SOUTH);load.run();return p;
@@ -173,15 +307,15 @@ public final class App {
   private JPanel guidePanel(){
     JPanel p=page("Guía de seguimiento","Emisión de guía para envíos pagados y consulta del enlace de rastreo.");
     JPanel content=new JPanel();content.setOpaque(false);content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
-    JPanel head=new JPanel(new BorderLayout(8,8));head.setOpaque(false);JPanel titles=new JPanel(new GridLayout(0,1,3,3));titles.setOpaque(false);JLabel continuation=new JLabel("CONTINUIDAD DE BOLETA N° —");continuation.setForeground(new Color(87,100,112));JLabel guideNumber=new JLabel("Guía de seguimiento · Pendiente");guideNumber.setFont(guideNumber.getFont().deriveFont(Font.BOLD,17f));titles.add(continuation);titles.add(guideNumber);JPanel buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.setOpaque(false);JButton reload=new JButton("Actualizar envíos (GET)"),back=new JButton("Volver a Boleta"),generate=new JButton("Generar guía (POST)"),consult=new JButton("Consultar guía (GET)"),open=new JButton("Abrir seguimiento");buttons.add(reload);buttons.add(back);buttons.add(generate);buttons.add(consult);buttons.add(open);head.add(titles,BorderLayout.WEST);head.add(buttons,BorderLayout.EAST);content.add(head);content.add(Box.createVerticalStrut(12));
+    JPanel head=new JPanel(new BorderLayout(8,8));head.setOpaque(false);JPanel titles=new JPanel(new GridLayout(0,1,3,3));titles.setOpaque(false);JLabel continuation=new JLabel("CONTINUIDAD DE BOLETA N° —");continuation.setForeground(new Color(87,100,112));JLabel guideNumber=new JLabel("Guía de seguimiento · Pendiente");guideNumber.setFont(guideNumber.getFont().deriveFont(Font.BOLD,17f));titles.add(continuation);titles.add(guideNumber);JPanel buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.setOpaque(false);JButton reload=new JButton("Actualizar envíos (GET)"),back=new JButton("Volver a Boleta"),generate=new JButton("1. Generar guía"),consult=new JButton("2. Consultar guía"),open=new JButton("3. Abrir seguimiento");generate.setEnabled(false);consult.setEnabled(false);open.setEnabled(false);buttons.add(reload);buttons.add(back);buttons.add(generate);buttons.add(consult);buttons.add(open);head.add(titles,BorderLayout.WEST);head.add(buttons,BorderLayout.EAST);content.add(head);content.add(Box.createVerticalStrut(12));
     JPanel summary=new JPanel(new GridLayout(0,1,8,8));summary.setBackground(Color.WHITE);summary.setBorder(new EmptyBorder(16,14,16,14));JLabel shipmentLabel=new JLabel("Envío: —"),route=new JLabel("Ruta: —"),paymentLabel=new JLabel("Cobro: —"),state=new JLabel("GUÍA NO EMITIDA"),codeLabel=new JLabel("Código de guía: —"),urlLabel=new JLabel("URL de seguimiento: —"),dateLabel=new JLabel("Fecha de emisión: —");state.setForeground(new Color(87,100,112));for(JLabel label:List.of(shipmentLabel,route,paymentLabel,state,codeLabel,urlLabel,dateLabel))summary.add(label);content.add(summary);content.add(Box.createVerticalStrut(8));
     JLabel note=new JLabel("La guía se emite en el backend solo después de que Cobros confirma el pago aprobado.");note.setForeground(new Color(87,100,112));content.add(note);JLabel msg=new JLabel("Selecciona una boleta con pago aprobado.");content.add(Box.createVerticalStrut(6));content.add(msg);
-    List<Map<String,Object>> shipments=new ArrayList<>();
-    Runnable render=()->{if(selectedGuideId.isBlank()){continuation.setText("CONTINUIDAD DE BOLETA N° —");guideNumber.setText("Guía de seguimiento · Pendiente");shipmentLabel.setText("Envío: —");route.setText("Ruta: —");paymentLabel.setText("Cobro: —");state.setText("GUÍA NO EMITIDA");codeLabel.setText("Código de guía: —");urlLabel.setText("URL de seguimiento: —");dateLabel.setText("Fecha de emisión: —");generate.setEnabled(false);consult.setEnabled(false);open.setEnabled(false);return;}Map<String,Object> shipment=null;for(var item:shipments)if(idOf(item).equals(selectedGuideId)){shipment=item;break;}String shortCode=selectedGuideId.length()>8?selectedGuideId.substring(0,8).toUpperCase(Locale.ROOT):selectedGuideId.toUpperCase(Locale.ROOT);PaymentData payment=loadPayment(selectedGuideId);if(payment!=null)selectedGuideCobroId=payment.id();GuideData guide=loadGuide(selectedGuideId);QuoteData quote=loadQuote(selectedGuideId);continuation.setText("CONTINUIDAD DE BOLETA N° BOL-"+shortCode);guideNumber.setText(guide==null?"Guía de seguimiento · Pendiente":"Guía de seguimiento · "+guide.code());shipmentLabel.setText("Envío: "+selectedGuideId);String origin=shipment==null?(quote==null?"—":quote.origin()):val(shipment,"origen"),destination=shipment==null?(quote==null?"—":quote.destination()):val(shipment,"destino");route.setText("Ruta: "+origin+" → "+destination+(quote==null?"":" · Total boleta: "+money(quote.total(),quote.currency())));paymentLabel.setText(payment==null?"Cobro: pendiente":"Cobro: "+payment.id()+" · "+payment.status());paymentLabel.setForeground(payment!=null&&payment.approved()?new Color(30,110,80):Color.RED);state.setText(guide==null?"GUÍA NO EMITIDA":"GUÍA EMITIDA");state.setForeground(guide==null?new Color(150,100,20):new Color(30,110,80));codeLabel.setText("Código de guía: "+(guide==null?"Pendiente":guide.code()));urlLabel.setText("URL de seguimiento: "+(guide==null?"Pendiente":guide.trackingUrl()));dateLabel.setText("Fecha de emisión: "+(guide==null?"Pendiente":guide.issuedAt()));generate.setEnabled(payment!=null&&payment.approved()&&guide==null);consult.setEnabled(guide!=null);open.setEnabled(guide!=null&&guide.trackingUrl()!=null&&!guide.trackingUrl().isBlank());if(payment==null||!payment.approved())msg.setText("Registra un pago aprobado desde Boleta para poder generar la guía.");else if(guide==null)msg.setText("Pago aprobado. Genera la guía para obtener el código y enlace de seguimiento.");};
+    List<Map<String,Object>> shipments=new ArrayList<>();Set<String> consultedGuides=new HashSet<>();
+    Runnable render=()->{if(selectedGuideId.isBlank()){continuation.setText("CONTINUIDAD DE BOLETA N° —");guideNumber.setText("Guía de seguimiento · Pendiente");shipmentLabel.setText("Envío: —");route.setText("Ruta: —");paymentLabel.setText("Cobro: —");state.setText("GUÍA NO EMITIDA");codeLabel.setText("Código de guía: —");urlLabel.setText("URL de seguimiento: —");dateLabel.setText("Fecha de emisión: —");generate.setEnabled(false);consult.setEnabled(false);open.setEnabled(false);return;}Map<String,Object> shipment=null;for(var item:shipments)if(idOf(item).equals(selectedGuideId)){shipment=item;break;}String shortCode=selectedGuideId.length()>8?selectedGuideId.substring(0,8).toUpperCase(Locale.ROOT):selectedGuideId.toUpperCase(Locale.ROOT);PaymentData payment=loadPayment(selectedGuideId);if(payment!=null)selectedGuideCobroId=payment.id();GuideData guide=loadGuide(selectedGuideId);QuoteData quote=loadQuote(selectedGuideId);continuation.setText("CONTINUIDAD DE BOLETA N° BOL-"+shortCode);guideNumber.setText(guide==null?"Guía de seguimiento · Pendiente":"Guía de seguimiento · "+guide.code());shipmentLabel.setText("Envío: "+selectedGuideId);String origin=shipment==null?(quote==null?"—":quote.origin()):val(shipment,"origen"),destination=shipment==null?(quote==null?"—":quote.destination()):val(shipment,"destino");route.setText("Ruta: "+origin+" → "+destination+(quote==null?"":" · Total boleta: "+money(quote.total(),quote.currency())));paymentLabel.setText(payment==null?"Cobro: pendiente":"Cobro: "+payment.id()+" · "+payment.status());paymentLabel.setForeground(payment!=null&&payment.approved()?new Color(30,110,80):Color.RED);state.setText(guide==null?"GUÍA NO EMITIDA":"GUÍA EMITIDA");state.setForeground(guide==null?new Color(150,100,20):new Color(30,110,80));codeLabel.setText("Código de guía: "+(guide==null?"Pendiente":guide.code()));urlLabel.setText("URL de seguimiento: "+(guide==null?"Pendiente":guide.trackingUrl()));dateLabel.setText("Fecha de emisión: "+(guide==null?"Pendiente":guide.issuedAt()));generate.setEnabled(payment!=null&&payment.approved()&&guide==null);consult.setEnabled(guide!=null);open.setEnabled(guide!=null&&guide.trackingUrl()!=null&&!guide.trackingUrl().isBlank()&&consultedGuides.contains(selectedGuideId));if(payment==null||!payment.approved())msg.setText("Registra un pago aprobado desde la pestaña Cobro para poder generar la guía.");else if(guide==null)msg.setText("Paso 1: genera la guía para obtener el código de seguimiento.");else if(!consultedGuides.contains(selectedGuideId))msg.setText("Paso 2: consulta la guía para verificar sus datos y habilitar el seguimiento.");else msg.setText("Guía consultada. Puedes abrir el enlace de seguimiento.");};
     refreshGuide=render;
-    generate.addActionListener(e->{if(selectedGuideId.isBlank()){msg.setText("Continúa desde una boleta con pago aprobado.");return;}PaymentData payment=loadPayment(selectedGuideId);if(payment==null||!payment.approved()){msg.setText("El cobro debe tener estado aprobado antes de emitir la guía.");return;}String shipmentId=selectedGuideId,cobroId=payment.id();selectedGuideCobroId=cobroId;generate.setEnabled(false);msg.setText("Solicitando POST /guias…");runAsync(()->{Map<String,Object> response=asMap(request("POST","/guias",map("id_envio",shipmentId,"id_cobro",cobroId)));GuideData guide=new GuideData(requiredValue(response,"codigo_guia"),requiredValue(response,"url_seguimiento"),requiredValue(response,"fecha_emision"),cobroId);saveGuide(shipmentId,guide);SwingUtilities.invokeLater(()->{render.run();msg.setText("Guía emitida y guardada en el backend.");});},error->{msg.setText(friendlyGuideError(error));generate.setEnabled(true);});});
-    consult.addActionListener(e->{GuideData guide=loadGuide(selectedGuideId);if(guide==null){msg.setText("No hay código de guía para consultar.");return;}String shipmentId=selectedGuideId,code=guide.code();consult.setEnabled(false);msg.setText("Consultando GET /guias/"+code+"…");runAsync(()->{Map<String,Object> response=asMap(request("GET","/guias/"+enc(code),null));GuideData updated=new GuideData(requiredValue(response,"codigo_guia"),requiredValue(response,"url_seguimiento"),requiredValue(response,"fecha_emision"),guide.paymentId());saveGuide(shipmentId,updated);SwingUtilities.invokeLater(()->{render.run();msg.setText("Datos de guía actualizados desde el backend.");});},error->{msg.setText(friendlyGuideError(error));consult.setEnabled(true);});});
-    open.addActionListener(e->{GuideData guide=loadGuide(selectedGuideId);if(guide==null||guide.trackingUrl()==null)return;try{if(!Desktop.isDesktopSupported())throw new IllegalStateException("Este equipo no permite abrir enlaces automáticamente.");Desktop.getDesktop().browse(URI.create(guide.trackingUrl()));}catch(Exception ex){msg.setText("No se pudo abrir el enlace: "+ex.getMessage());}});
+    generate.addActionListener(e->{if(selectedGuideId.isBlank()){showError(msg,"Selecciona una boleta con pago aprobado antes de generar la guía.");return;}PaymentData payment=loadPayment(selectedGuideId);if(payment==null||!payment.approved()){showError(msg,"HTTP 422: El pago no está aprobado; no se puede emitir la guía.");return;}String shipmentId=selectedGuideId,cobroId=payment.id();selectedGuideCobroId=cobroId;generate.setEnabled(false);msg.setText("Solicitando POST /guias…");runAsync(()->{Map<String,Object> response=asMap(request("POST","/guias",map("id_envio",shipmentId,"id_cobro",cobroId)));GuideData guide=new GuideData(requiredValue(response,"codigo_guia"),requiredValue(response,"url_seguimiento"),requiredValue(response,"fecha_emision"),cobroId);saveGuide(shipmentId,guide);SwingUtilities.invokeLater(()->{render.run();msg.setText("Guía emitida y guardada en el backend.");});},error->{msg.setText(friendlyGuideError(error));generate.setEnabled(true);});});
+    consult.addActionListener(e->{GuideData guide=loadGuide(selectedGuideId);if(guide==null){showError(msg,"No hay código de guía emitido para consultar.");return;}String shipmentId=selectedGuideId,code=guide.code();consult.setEnabled(false);open.setEnabled(false);msg.setText("Consultando GET /guias/"+code+"…");runAsync(()->{Map<String,Object> response=asMap(request("GET","/guias/"+enc(code),null));GuideData updated=new GuideData(requiredValue(response,"codigo_guia"),requiredValue(response,"url_seguimiento"),requiredValue(response,"fecha_emision"),guide.paymentId());saveGuide(shipmentId,updated);SwingUtilities.invokeLater(()->{consultedGuides.add(shipmentId);render.run();msg.setText("Datos de guía actualizados. Ya puedes abrir el seguimiento.");});},error->{msg.setText(friendlyGuideError(error));consult.setEnabled(true);});});
+    open.addActionListener(e->{GuideData guide=loadGuide(selectedGuideId);if(guide==null||guide.trackingUrl()==null){showError(msg,"No hay URL de seguimiento disponible; consulta primero la guía.");return;}try{if(!Desktop.isDesktopSupported())throw new IllegalStateException("Este equipo no permite abrir enlaces automáticamente.");Desktop.getDesktop().browse(URI.create(guide.trackingUrl()));}catch(Exception ex){showError(msg,"No se pudo abrir el enlace de seguimiento: "+ex.getMessage());}});
     back.addActionListener(e->{int receiptIndex=tabs.indexOfTab("Boleta");if(receiptIndex>=0)tabs.setSelectedIndex(receiptIndex);});
     reload.addActionListener(e->runAsync(()->{var data=asList(request("GET","/envios",null));shipments.clear();shipments.addAll(data);SwingUtilities.invokeLater(render);},error->msg.setText("No se pudieron actualizar los envíos: "+error)));
     reload.doClick();JScrollPane scroll=new JScrollPane(content);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);p.add(scroll,BorderLayout.CENTER);p.add(msg,BorderLayout.SOUTH);return p;
@@ -204,9 +338,258 @@ public final class App {
   private static double numberValue(Map<String,Object> values,String key){Object value=values.get(key);if(value instanceof Number number)return number.doubleValue();if(value instanceof String text)try{return Double.parseDouble(text);}catch(NumberFormatException ignored){}throw new IllegalArgumentException("La respuesta del servicio no incluye un valor numérico válido para "+key+".");}
   private static String requiredValue(Map<String,Object> values,String key){String value=val(values,key).trim();if(value.isEmpty())throw new IllegalArgumentException("La respuesta del servicio no incluye "+key+".");return value;}
   private static String money(double value,String currency){return currency+" "+String.format(Locale.US,"%.2f",value);}
-  private static String friendlyTariffError(String error,Map<String,Object> request){if(error.contains("HTTP 400"))return "400 · Datos inválidos: verifica campos obligatorios y que el peso sea mayor que cero.";if(error.contains("HTTP 401"))return "401 · No autenticado: el servicio requiere credenciales.";if(error.contains("HTTP 404"))return "404 · Falta tarifa para "+val(request,"linea_negocio")+" | "+val(request,"origen")+" → "+val(request,"destino")+" | "+val(request,"tipo_servicio")+" | "+val(request,"peso_kg")+" kg. Configúrala en Serpost_Backend/src/main/resources/application.yml y reinicia el backend.";if(error.contains("HTTP 503"))return "503 · El servicio de tarifas no está disponible.";return error;}
-  private static String friendlyPaymentError(String error){if(error.contains("HTTP 400"))return "400 · Datos del pago inválidos; revisa monto, moneda, medio y referencia.";if(error.contains("HTTP 401"))return "401 · No autenticado para registrar el pago.";if(error.contains("HTTP 404"))return "404 · No se encontró el envío o el cobro solicitado.";if(error.contains("HTTP 409"))return "409 · Ya existe un cobro con esa referencia para el envío.";if(error.contains("HTTP 422"))return "422 · El pago fue rechazado. Revisa los datos o usa otra referencia.";if(error.contains("HTTP 503"))return "503 · El servicio de cobros no está disponible.";return error;}
-  private static String friendlyGuideError(String error){if(error.contains("HTTP 400"))return "400 · Datos inválidos. La guía requiere UUID válidos de envío y cobro.";if(error.contains("HTTP 401"))return "401 · No autenticado para emitir o consultar la guía.";if(error.contains("HTTP 404"))return "404 · No se encontró el envío, el cobro o el código de guía.";if(error.contains("HTTP 409"))return "409 · Ya existe una guía para este envío. Consulta la guía que ya fue emitida.";if(error.contains("HTTP 422"))return "422 · El pago debe estar aprobado y corresponder a este envío.";if(error.contains("HTTP 503"))return "503 · No está disponible Envíos o Cobros.";return error;}
+  private static String friendlyTariffError(String error){if(error.contains("HTTP 400"))return "400 · Datos inválidos (peso no positivo o campo faltante).";if(error.contains("HTTP 401"))return "401 · No autenticado";if(error.contains("HTTP 404"))return "404 · Sin tarifa definida para esa línea, origen y destino";if(error.contains("HTTP 503"))return "503 · Servicio no disponible";return error;}
+  private static String friendlyPaymentError(String error){if(error.contains("HTTP 400"))return "400 · Datos inválidos (monto no positivo o campo faltante).";if(error.contains("HTTP 401"))return "401 · No autenticado";if(error.contains("HTTP 404"))return "404 · Cobro no encontrado (en consultas).";if(error.contains("HTTP 409"))return "409 · Cobro duplicado (mismo envío y referencia de operación).";if(error.contains("HTTP 422"))return "422 · Pago rechazado por la pasarela o el banco.";if(error.contains("HTTP 503"))return "503 · Servicio no disponible";return error;}
+  private static String friendlyGuideError(String error){if(error.contains("HTTP 400"))return "400 · Datos inválidos (UUID de envío o cobro).";if(error.contains("HTTP 401"))return "401 · No autenticado";if(error.contains("HTTP 404"))return error.contains("Guía no encontrada")?"404 · Guía no encontrada":"404 · Envío o cobro no encontrado";if(error.contains("HTTP 409"))return "409 · Ya existe una guía para este envío.";if(error.contains("HTTP 422"))return "422 · El pago no está aprobado o no corresponde al envío.";if(error.contains("HTTP 503"))return "503 · Servicio no disponible (incluye Envíos o Cobros).";return error;}
+
+  private JTextField logisticsRouteLotField;
+  private JComboBox<String> logisticsRouteZoneField;
+  private JTextField logisticsDeliveryRouteField;
+  private JTextField logisticsDeliveryCodeField;
+
+  private JPanel logisticsPanel() {
+    JPanel panel=page("Logística de envíos","Clasificación CCPL, asignación de rutas, entregas de última milla y trazabilidad.");
+    JTabbedPane services=new JTabbedPane();
+    services.addTab("Clasificación CCPL",classificationLogisticsPanel());
+    services.addTab("Ruta",routeLogisticsPanel());
+    services.addTab("Distribución",deliveryLogisticsPanel());
+    services.addTab("Trazabilidad",trackingLogisticsPanel());
+    panel.add(services,BorderLayout.CENTER);
+    return panel;
+  }
+
+  private JPanel classificationLogisticsPanel() {
+    JPanel panel=page("Clasificación CCPL","Ordena un envío por destino y lo incorpora a un lote. La operación se procesa en segundo plano.");
+    JPanel content=new JPanel(new BorderLayout(8,8));content.setOpaque(false);
+    JPanel form=formGrid();
+    JTextField guide=field(form,"Código de guía",""),weight=field(form,"Peso (kg)","1.0"),ubigeo=field(form,"Ubigeo destino (6 dígitos)","");
+    JComboBox<String> ccpl=combo(form,"Centro de clasificación","CCPL-LIM","CCPL-CUS","CCPL-ARE","CCPL-CHI");
+    JComboBox<String> type=combo(form,"Tipo de envío","Encomienda","Personal","Empresarial","Filatelia");
+    JTextField requestId=new JTextField(32);JButton submit=new JButton("Clasificar envío (POST)"),poll=new JButton("Consultar solicitud (GET)");
+    poll.setEnabled(false);
+    JPanel controls=new JPanel(new FlowLayout(FlowLayout.LEFT));controls.setOpaque(false);
+    controls.add(submit);controls.add(new JLabel("id_solicitud:"));controls.add(requestId);controls.add(poll);
+    JTextArea output=logisticsOutput();JLabel status=new JLabel("POST /clasificaciones devuelve 202 e id_solicitud.");
+    JPanel requestPanel=new JPanel(new BorderLayout(6,6));requestPanel.setOpaque(false);
+    requestPanel.add(form,BorderLayout.NORTH);requestPanel.add(controls,BorderLayout.CENTER);
+    content.add(requestPanel,BorderLayout.NORTH);content.add(new JScrollPane(output),BorderLayout.CENTER);content.add(status,BorderLayout.SOUTH);
+    submit.addActionListener(e->{
+      String code=guide.getText().trim(),destinationCode=ubigeo.getText().trim();double kilograms;
+      try{kilograms=parseWeight(weight.getText());if(!Double.isFinite(kilograms)||kilograms<=0)throw new NumberFormatException();}
+      catch(NumberFormatException ex){showError(status,"HTTP 400: peso_kg debe ser numérico y mayor que 0.");return;}
+      if(code.isBlank()||code.length()>18){showError(status,"HTTP 400: codigo_guia es obligatorio (máximo 18 caracteres).");return;}
+      if(!destinationCode.matches("\\d{6}")){showError(status,"HTTP 400: ubigeo_destino debe tener 6 dígitos.");return;}
+      Map<String,Object> payload=map("codigo_guia",code,"id_ccpl",ccpl.getSelectedItem(),"peso_kg",kilograms,
+          "ubigeo_destino",destinationCode,"tipo_envio",type.getSelectedItem());
+      submit.setEnabled(false);
+      callLogistics("POST","/clasificaciones",payload,output,status,response->{
+        Map<String,Object> accepted=asMap(response);requestId.setText(val(accepted,"id_solicitud"));
+        poll.setEnabled(!requestId.getText().isBlank());submit.setEnabled(true);
+      },error->submit.setEnabled(true));
+    });
+    poll.addActionListener(e->pollLogisticsOperation(requestId,output,status,result->{
+      if(logisticsRouteLotField!=null)logisticsRouteLotField.setText(val(result,"id_lote"));
+      if(logisticsRouteZoneField!=null)logisticsRouteZoneField.setSelectedItem(val(result,"zona_destino"));
+    }));
+    panel.add(content,BorderLayout.CENTER);return panel;
+  }
+
+  private JPanel routeLogisticsPanel() {
+    JPanel panel=page("Asignación de ruta","Asigna transporte y vehículo disponible para un lote clasificado.");
+    JPanel content=new JPanel(new BorderLayout(8,8));content.setOpaque(false);
+    JPanel form=formGrid();
+    logisticsRouteLotField=field(form,"ID de lote (UUID)","");
+    logisticsRouteZoneField=combo(form,"Zona de destino","Lima Centro","Lima Norte","Cusco Centro","Arequipa Centro","Chiclayo Centro");
+    JTextField date=field(form,"Fecha de reparto (AAAA-MM-DD)",LocalDate.now().plusDays(1).toString());
+    JTextField requestId=new JTextField(32),routeId=new JTextField(32);
+    JButton assign=new JButton("Asignar ruta (POST)"),poll=new JButton("Consultar solicitud (GET)"),consult=new JButton("Consultar ruta (GET)");
+    poll.setEnabled(false);
+    JPanel controls=new JPanel(new FlowLayout(FlowLayout.LEFT));controls.setOpaque(false);
+    controls.add(assign);controls.add(new JLabel("id_solicitud:"));controls.add(requestId);controls.add(poll);
+    JPanel lookup=new JPanel(new FlowLayout(FlowLayout.LEFT));lookup.setOpaque(false);
+    lookup.add(new JLabel("id_ruta:"));lookup.add(routeId);lookup.add(consult);
+    JPanel requestPanel=new JPanel(new BorderLayout(6,6));requestPanel.setOpaque(false);
+    requestPanel.add(form,BorderLayout.NORTH);requestPanel.add(controls,BorderLayout.CENTER);requestPanel.add(lookup,BorderLayout.SOUTH);
+    JTextArea output=logisticsOutput();JLabel status=new JLabel("POST /rutas responde 202; consulta la solicitud para recuperar id_ruta.");
+    content.add(requestPanel,BorderLayout.NORTH);content.add(new JScrollPane(output),BorderLayout.CENTER);content.add(status,BorderLayout.SOUTH);
+    assign.addActionListener(e->{
+      String lot=logisticsRouteLotField.getText().trim();LocalDate deliveryDate;
+      if(!isCanonicalUuid(lot)){showError(status,"HTTP 400: id_lote debe ser un UUID válido.");return;}
+      try{deliveryDate=LocalDate.parse(date.getText().trim());}
+        catch(Exception ex){showError(status,"HTTP 400: fecha_reparto debe ser una fecha ISO 8601 válida (AAAA-MM-DD).");return;}
+      Map<String,Object> payload=map("id_lote",lot,"zona_destino",logisticsRouteZoneField.getSelectedItem(),
+          "fecha_reparto",deliveryDate.toString());
+      assign.setEnabled(false);
+      callLogistics("POST","/rutas",payload,output,status,response->{
+        requestId.setText(val(asMap(response),"id_solicitud"));poll.setEnabled(!requestId.getText().isBlank());assign.setEnabled(true);
+      },error->assign.setEnabled(true));
+    });
+    poll.addActionListener(e->pollLogisticsOperation(requestId,output,status,result->routeId.setText(val(result,"id_ruta"))));
+    consult.addActionListener(e->{
+      String id=routeId.getText().trim();if(!isCanonicalUuid(id)){showError(status,"HTTP 400: id_ruta debe ser un UUID válido.");return;}
+      callLogistics("GET","/rutas/"+enc(id),null,output,status,response->{
+        Map<String,Object> route=asMap(response);
+        if(logisticsDeliveryRouteField!=null)logisticsDeliveryRouteField.setText(val(route,"id_ruta"));
+        Object stops=route.get("orden_entrega");
+        if(logisticsDeliveryCodeField!=null&&stops instanceof List<?> list&&!list.isEmpty())
+          logisticsDeliveryCodeField.setText(String.valueOf(list.getFirst()));
+      },null);
+    });
+    panel.add(content,BorderLayout.CENTER);return panel;
+  }
+
+  private JPanel deliveryLogisticsPanel() {
+    JPanel panel=page("Distribución de última milla","Registra y consulta los intentos de entrega asociados a una parada de ruta.");
+    JPanel content=new JPanel(new BorderLayout(8,8));content.setOpaque(false);
+    JPanel form=formGrid();
+    logisticsDeliveryRouteField=field(form,"ID de ruta (UUID)","");
+    logisticsDeliveryCodeField=field(form,"Código de guía","");
+    JComboBox<String> result=combo(form,"Resultado del intento","entregado","no entregado","reprogramado");
+    JTextField evidence=new JTextField();JButton selectEvidence=new JButton("Seleccionar imagen...");
+    JPanel evidenceInput=new JPanel(new BorderLayout(4,0));evidenceInput.setOpaque(false);
+    evidenceInput.add(evidence,BorderLayout.CENTER);evidenceInput.add(selectEvidence,BorderLayout.EAST);
+    form.add(labeled("Evidencia (imagen de firma/foto: URL o ruta)",evidenceInput));
+    JTextField dateTime=field(form,"Fecha y hora ISO 8601",Instant.now().toString());
+    JTextField latitude=field(form,"Latitud (opcional)",""),longitude=field(form,"Longitud (opcional)","");
+    JTextField attemptId=new JTextField(32);JButton submit=new JButton("Registrar intento (POST)"),consult=new JButton("Consultar intento (GET)");
+    JPanel controls=new JPanel(new FlowLayout(FlowLayout.LEFT));controls.setOpaque(false);
+    controls.add(submit);controls.add(new JLabel("id_intento:"));controls.add(attemptId);controls.add(consult);
+    JTextArea output=logisticsOutput();JLabel status=new JLabel("La evidencia es obligatoria cuando el resultado es entregado.");
+    JPanel requestPanel=new JPanel(new BorderLayout(6,6));requestPanel.setOpaque(false);requestPanel.add(form,BorderLayout.NORTH);requestPanel.add(controls,BorderLayout.CENTER);
+    content.add(requestPanel,BorderLayout.NORTH);content.add(new JScrollPane(output),BorderLayout.CENTER);content.add(status,BorderLayout.SOUTH);
+    selectEvidence.addActionListener(e->{
+      JFileChooser chooser=new JFileChooser();chooser.setDialogTitle("Seleccionar evidencia de entrega");
+      chooser.setFileFilter(new FileNameExtensionFilter("Imágenes (PNG, JPG, GIF, WEBP, BMP, TIFF)","png","jpg","jpeg","gif","webp","bmp","tif","tiff"));
+      if(chooser.showOpenDialog(frame)==JFileChooser.APPROVE_OPTION)evidence.setText(chooser.getSelectedFile().getAbsolutePath());
+    });
+    submit.addActionListener(e->{
+      String route=logisticsDeliveryRouteField.getText().trim(),code=logisticsDeliveryCodeField.getText().trim();
+      String outcome=String.valueOf(result.getSelectedItem()),evidenceValue=evidence.getText().trim();
+      if(!isCanonicalUuid(route)){showError(status,"HTTP 400: id_ruta debe ser un UUID válido.");return;}
+      if(code.isBlank()||code.length()>18){showError(status,"HTTP 400: codigo_guia es obligatorio (máximo 18 caracteres).");return;}
+      if(evidenceValue.length()>2048){showError(status,"HTTP 400: evidencia no puede superar 2048 caracteres.");return;}
+      if("entregado".equals(outcome)&&evidenceValue.isBlank()){showError(status,"HTTP 422: Falta la evidencia en una entrega.");return;}
+      if(!evidenceValue.isBlank()&&!isImageEvidenceReference(evidenceValue)){showError(status,"HTTP 400: evidencia debe ser una URL o ruta a una imagen de firma/foto (PNG, JPG, GIF, WEBP, BMP o TIFF).");return;}
+      Instant capturedAt;
+      try{capturedAt=OffsetDateTime.parse(dateTime.getText().trim()).toInstant();}
+      catch(Exception ex){showError(status,"HTTP 400: fecha_hora debe ser ISO 8601.");return;}
+      Map<String,Object> geo=null;
+      if(!latitude.getText().isBlank()||!longitude.getText().isBlank()){
+        try{
+          java.math.BigDecimal lat=new java.math.BigDecimal(latitude.getText().trim().replace(',','.'));
+          java.math.BigDecimal lon=new java.math.BigDecimal(longitude.getText().trim().replace(',','.'));
+          if(lat.compareTo(new java.math.BigDecimal("-90"))<0||lat.compareTo(new java.math.BigDecimal("90"))>0
+              ||lon.compareTo(new java.math.BigDecimal("-180"))<0||lon.compareTo(new java.math.BigDecimal("180"))>0
+              ||lat.scale()>6||lon.scale()>6)
+            throw new NumberFormatException();
+          geo=map("latitud",lat,"longitud",lon);
+        }catch(NumberFormatException ex){showError(status,"HTTP 400: geolocalizacion requiere latitud y longitud dentro de sus rangos y hasta 6 decimales.");return;}
+      }
+      Map<String,Object> payload=map("id_ruta",route,"codigo_guia",code,"resultado_intento",outcome,
+          "evidencia",evidenceValue.isBlank()?null:evidenceValue,"fecha_hora",capturedAt.toString(),"geolocalizacion",geo);
+      submit.setEnabled(false);
+      callLogistics("POST","/entregas",payload,output,status,response->{
+        attemptId.setText(val(asMap(response),"id_intento"));submit.setEnabled(true);
+      },error->submit.setEnabled(true));
+    });
+    consult.addActionListener(e->{
+      String id=attemptId.getText().trim();if(!isCanonicalUuid(id)){showError(status,"HTTP 400: id_intento debe ser un UUID válido.");return;}
+      callLogistics("GET","/entregas/"+enc(id),null,output,status,null,null);
+    });
+    panel.add(content,BorderLayout.CENTER);return panel;
+  }
+
+  private JPanel trackingLogisticsPanel() {
+    JPanel panel=page("Trazabilidad","Actualiza el estado del envío y consulta su historial auditado.");
+    JPanel content=new JPanel(new BorderLayout(8,8));content.setOpaque(false);
+    JPanel form=formGrid();
+    JTextField code=field(form,"Código de guía",""),dateTime=field(form,"Fecha y hora ISO 8601",Instant.now().toString());
+    JComboBox<String> state=combo(form,"Nuevo estado","registrado","clasificado","en ruta","entregado","no entregado");
+    JTextField location=field(form,"Ubicación (opcional)",""),responsible=field(form,"ID del responsable","");
+    JButton update=new JButton("Registrar estado (POST)"),refresh=new JButton("Consultar historial (GET)");
+    JPanel controls=new JPanel(new FlowLayout(FlowLayout.LEFT));controls.setOpaque(false);controls.add(update);controls.add(refresh);
+    DefaultTableModel history=model("Estado","Fecha y hora","Ubicación","Responsable");JTable historyTable=table(history);
+    JTextArea output=logisticsOutput();JLabel statusLabel=new JLabel("Solo se aceptan transiciones válidas: registrado → clasificado → en ruta → entregado/no entregado.");
+    JPanel top=new JPanel(new BorderLayout(6,6));top.setOpaque(false);top.add(form,BorderLayout.NORTH);top.add(controls,BorderLayout.SOUTH);
+    JPanel lower=new JPanel(new GridLayout(1,2,8,8));lower.setOpaque(false);
+    lower.add(wrap("Respuesta",new JScrollPane(output)));lower.add(wrap("Historial",new JScrollPane(historyTable)));
+    content.add(top,BorderLayout.NORTH);content.add(lower,BorderLayout.CENTER);content.add(statusLabel,BorderLayout.SOUTH);
+    Runnable loadHistory=()->{
+      String guide=code.getText().trim();if(guide.isBlank()){showError(statusLabel,"HTTP 400: codigo_guia es obligatorio.");return;}
+      callLogistics("GET","/envios/"+enc(guide)+"/estados",null,output,statusLabel,response->{
+        List<Map<String,Object>> entries=asList(response);history.setRowCount(0);
+        for(Map<String,Object> entry:entries)history.addRow(new Object[]{val(entry,"nuevo_estado"),val(entry,"fecha_hora"),val(entry,"ubicacion"),val(entry,"id_responsable")});
+        statusLabel.setText("Historial consultado: "+entries.size()+" estados.");
+      },null);
+    };
+    update.addActionListener(e->{
+      String guide=code.getText().trim(),actor=responsible.getText().trim();if(guide.isBlank()||guide.length()>18){showError(statusLabel,"HTTP 400: codigo_guia es obligatorio (máximo 18 caracteres).");return;}
+      if(actor.isBlank()||actor.length()>100){showError(statusLabel,"HTTP 400: id_responsable es obligatorio (máximo 100 caracteres).");return;}
+      if(location.getText().trim().length()>250){showError(statusLabel,"HTTP 400: ubicacion no puede superar 250 caracteres.");return;}
+      Instant capturedAt;try{capturedAt=OffsetDateTime.parse(dateTime.getText().trim()).toInstant();}
+      catch(Exception ex){showError(statusLabel,"HTTP 400: fecha_hora debe ser ISO 8601.");return;}
+      Map<String,Object> payload=map("nuevo_estado",state.getSelectedItem(),"fecha_hora",capturedAt.toString(),
+          "ubicacion",location.getText().trim().isBlank()?null:location.getText().trim(),"id_responsable",actor);
+      callLogistics("POST","/envios/"+enc(guide)+"/estados",payload,output,statusLabel,response->loadHistory.run(),null);
+    });
+    refresh.addActionListener(e->loadHistory.run());
+    panel.add(content,BorderLayout.CENTER);return panel;
+  }
+
+  private void callLogistics(String method,String path,Object payload,JTextArea output,JLabel status,
+                             Consumer<Object> onSuccess,Consumer<String> onError) {
+    status.setText(method+" "+path+"…");
+    runAsync(()->{
+      Object response=request(method,path,payload);
+      SwingUtilities.invokeLater(()->{
+        if(output!=null)output.setText(response==null?"(sin contenido)":prettyJson(response));
+        status.setText(method+" "+path+" completado.");
+        if(onSuccess!=null)onSuccess.accept(response);
+      });
+    },error->{
+      status.setText(error);
+      if(onError!=null)onError.accept(error);
+    });
+  }
+
+  private void pollLogisticsOperation(JTextField requestId,JTextArea output,JLabel status,
+                                      Consumer<Map<String,Object>> onCompleted) {
+    String id=requestId.getText().trim();
+    if(!isCanonicalUuid(id)){showError(status,"HTTP 400: id_solicitud debe ser un UUID válido.");return;}
+    callLogistics("GET","/solicitudes/"+enc(id),null,output,status,response->{
+      Map<String,Object> operation=asMap(response);String state=val(operation,"estado");
+      if("completada".equalsIgnoreCase(state)){
+        status.setText("Solicitud completada.");
+        if(onCompleted!=null&&operation.get("resultado") instanceof Map<?,?>)
+          onCompleted.accept(asMap(operation.get("resultado")));
+      }else if("fallida".equalsIgnoreCase(state)){
+        showError(status,"HTTP "+val(operation,"codigo_error")+": "+val(operation,"mensaje_error"));
+      }else status.setText("Solicitud aún en proceso: "+state+". Vuelve a consultar en unos segundos.");
+    },null);
+  }
+
+  private JTextArea logisticsOutput() {
+    JTextArea output=new JTextArea(7,70);output.setEditable(false);output.setLineWrap(true);
+    output.setWrapStyleWord(true);output.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));return output;
+  }
+
+  private static JPanel wrap(String title,JComponent component) {
+    JPanel panel=new JPanel(new BorderLayout(4,4));panel.setOpaque(false);
+    panel.setBorder(BorderFactory.createTitledBorder(title));panel.add(component,BorderLayout.CENTER);return panel;
+  }
+
+  private static boolean isImageEvidenceReference(String value) {
+    String reference=value.trim();
+    if(reference.isEmpty()||reference.chars().anyMatch(Character::isISOControl))return false;
+    String path=reference;
+    if(reference.matches("(?i)^https?://.*")){
+      try{path=URI.create(reference).getPath();}catch(IllegalArgumentException ex){return false;}
+    }else if(reference.contains("://"))return false;
+    if(path==null||path.isBlank())return false;
+    int query=path.indexOf('?');if(query>=0)path=path.substring(0,query);
+    int fragment=path.indexOf('#');if(fragment>=0)path=path.substring(0,fragment);
+    return path.matches("(?i).*\\.(png|jpe?g|gif|webp|bmp|tiff?)$");
+  }
 
   private JPanel adminPanel(){
     JPanel p=page("Administración de Operaciones y Reglas", "Endpoints disponibles, simulación local de reglas y operaciones del backend.");
@@ -235,31 +618,69 @@ public final class App {
   }
 
   private JPanel deletePanel(){
-    JPanel p=new JPanel(new BorderLayout(8,8));p.setOpaque(false);JPanel box=new JPanel(new BorderLayout(6,8));box.setBackground(new Color(255,250,250));box.setBorder(BorderFactory.createTitledBorder("Zona protegida de administración — eliminación (DELETE)"));JLabel warning=new JLabel("La eliminación es definitiva. El endpoint actual permite eliminar clientes.");warning.setForeground(new Color(150,55,55));JCheckBox enabled=new JCheckBox("Entiendo el impacto y deseo habilitar operaciones DELETE");JComboBox<String> resource=new JComboBox<>(new String[]{"Clientes (/clientes/{id})","Envíos (/envios/{id})"});JTextField id=new JTextField(),confirmation=new JTextField();JLabel confirmLabel=new JLabel("Escribe ELIMINAR para confirmar");JButton delete=new JButton("Ejecutar DELETE definitivo");JLabel status=new JLabel(" ");JTextArea output=new JTextArea();output.setEditable(false);JPanel form=new JPanel(new GridLayout(0,2,8,8));form.setOpaque(false);form.add(labeled("Recurso a eliminar",resource));form.add(labeled("ID del registro",id));form.add(labeled("Confirmación escrita",confirmation));form.add(delete);box.add(warning,BorderLayout.NORTH);JPanel center=new JPanel(new BorderLayout(6,6));center.setOpaque(false);center.add(enabled,BorderLayout.NORTH);center.add(form,BorderLayout.CENTER);center.add(status,BorderLayout.SOUTH);box.add(center,BorderLayout.CENTER);JPanel result=new JPanel(new BorderLayout());result.setOpaque(false);result.setBorder(BorderFactory.createTitledBorder("Respuesta DELETE"));result.add(new JScrollPane(output),BorderLayout.CENTER);p.add(box,BorderLayout.NORTH);p.add(result,BorderLayout.CENTER);delete.setEnabled(false);enabled.addActionListener(e->delete.setEnabled(enabled.isSelected()&&resource.getSelectedIndex()==0));resource.addActionListener(e->{boolean clients=resource.getSelectedIndex()==0;delete.setEnabled(enabled.isSelected()&&clients);warning.setText(clients?"La eliminación es definitiva. El backend local admite DELETE /clientes/{id}.":"El backend actual todavía no implementa DELETE /envios/{id}.");});delete.addActionListener(e->{if(!enabled.isSelected()||resource.getSelectedIndex()!=0||confirmation.getText().trim().equals("ELIMINAR")==false||id.getText().isBlank()){status.setText("Activa la confirmación, ingresa un ID y escribe ELIMINAR.");return;}runApiRequest("DELETE","/clientes/"+enc(id.getText().trim()),"",output,status,"DELETE de cliente");});return p;
+    JPanel p=new JPanel(new BorderLayout(8,8));p.setOpaque(false);JPanel box=new JPanel(new BorderLayout(6,8));box.setBackground(new Color(255,250,250));box.setBorder(BorderFactory.createTitledBorder("Zona protegida de administración — eliminación (DELETE)"));JLabel warning=new JLabel("La eliminación es definitiva. El endpoint actual permite eliminar clientes.");warning.setForeground(new Color(150,55,55));JCheckBox enabled=new JCheckBox("Entiendo el impacto y deseo habilitar operaciones DELETE");JComboBox<String> resource=new JComboBox<>(new String[]{"Clientes (/clientes/{id})","Envíos (/envios/{id})"});JTextField id=new JTextField(),confirmation=new JTextField();JLabel confirmLabel=new JLabel("Escribe ELIMINAR para confirmar");JButton delete=new JButton("Ejecutar DELETE definitivo");JLabel status=new JLabel(" ");JTextArea output=new JTextArea();output.setEditable(false);JPanel form=new JPanel(new GridLayout(0,2,8,8));form.setOpaque(false);form.add(labeled("Recurso a eliminar",resource));form.add(labeled("ID del registro",id));form.add(labeled("Confirmación escrita",confirmation));form.add(delete);box.add(warning,BorderLayout.NORTH);JPanel center=new JPanel(new BorderLayout(6,6));center.setOpaque(false);center.add(enabled,BorderLayout.NORTH);center.add(form,BorderLayout.CENTER);center.add(status,BorderLayout.SOUTH);box.add(center,BorderLayout.CENTER);JPanel result=new JPanel(new BorderLayout());result.setOpaque(false);result.setBorder(BorderFactory.createTitledBorder("Respuesta DELETE"));result.add(new JScrollPane(output),BorderLayout.CENTER);p.add(box,BorderLayout.NORTH);p.add(result,BorderLayout.CENTER);delete.setEnabled(false);enabled.addActionListener(e->delete.setEnabled(enabled.isSelected()&&resource.getSelectedIndex()==0));resource.addActionListener(e->{boolean clients=resource.getSelectedIndex()==0;delete.setEnabled(enabled.isSelected()&&clients);warning.setText(clients?"La eliminación es definitiva. El backend local admite DELETE /clientes/{id}.":"El backend actual todavía no implementa DELETE /envios/{id}.");});delete.addActionListener(e->{if(!enabled.isSelected()||resource.getSelectedIndex()!=0||confirmation.getText().trim().equals("ELIMINAR")==false||id.getText().isBlank()){showError(status,"Activa la confirmación, ingresa un ID y escribe ELIMINAR.");return;}runApiRequest("DELETE","/clientes/"+enc(id.getText().trim()),"",output,status,"DELETE de cliente");});return p;
   }
 
   private JPanel backendTestsPanel(){
     JPanel p=page("Pruebas del backend", "Comprobaciones de lectura contra el servicio configurado en "+baseUrl+".");JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton clients=new JButton("Probar GET /clientes"),shipments=new JButton("Probar GET /envios");actions.add(clients);actions.add(shipments);JTextArea result=new JTextArea();result.setEditable(false);result.setFont(new Font(Font.MONOSPACED,Font.PLAIN,13));JLabel status=new JLabel("Las comprobaciones usan solicitudes GET y no modifican datos.");p.add(actions,BorderLayout.NORTH);p.add(new JScrollPane(result),BorderLayout.CENTER);p.add(status,BorderLayout.SOUTH);clients.addActionListener(e->runApiRequest("GET","/clientes","",result,status,"Prueba de lectura"));shipments.addActionListener(e->runApiRequest("GET","/envios","",result,status,"Prueba de lectura"));return p;
   }
 
-  private void runApiRequest(String method,String path,String body,JTextArea output,JLabel status,String source){String route=path.trim();if(!route.startsWith("/")){status.setText("El endpoint debe comenzar con /.");return;}Object payload=null;try{if(body!=null&&!body.isBlank())payload=JSON.readValue(body,Object.class);}catch(Exception ex){status.setText("JSON inválido: "+ex.getMessage());return;}Object requestBody=payload;runAsync(()->{Object result=request(method,route,requestBody);String formatted=result==null?"(sin contenido)":prettyJson(result);SwingUtilities.invokeLater(()->{output.setText(formatted);status.setText(method+" "+route+" completado correctamente. · "+source);});},error->{output.setText(error);status.setText(method+" "+route+" falló: "+error);});}
+  private void runApiRequest(String method,String path,String body,JTextArea output,JLabel status,String source){String route=path.trim();if(!route.startsWith("/")){showError(status,"El endpoint debe comenzar con /.");return;}Object payload=null;try{if(body!=null&&!body.isBlank())payload=JSON.readValue(body,Object.class);}catch(Exception ex){showError(status,"JSON inválido: "+ex.getMessage());return;}Object requestBody=payload;runAsync(()->{Object result=request(method,route,requestBody);String formatted=result==null?"(sin contenido)":prettyJson(result);SwingUtilities.invokeLater(()->{output.setText(formatted);status.setText(method+" "+route+" completado correctamente. · "+source);});},error->{output.setText(error);status.setText(method+" "+route+" falló: "+error);});}
   private static String prettyJson(Object value){try{return JSON.writerWithDefaultPrettyPrinter().writeValueAsString(value);}catch(Exception ex){return String.valueOf(value);}}
 
   private JPanel architecturePanel(){JPanel p=page("Arquitectura cliente-servidor", "Diseño para presentación en máquinas físicas, conectadas a la misma red.");JTextArea info=new JTextArea("CLIENTE — Java Swing\nEsta aplicación se ejecuta en la máquina del usuario.\n\nSERVIDOR DE SERVICIOS — backend existente\nConfigure aquí la dirección IP y puerto del backend (por ejemplo http://192.168.1.20:8081).\nEl backend valida las operaciones y se conecta a la base de datos compartida.\n\nSERVIDOR DE BASE DE DATOS — instancia existente\nLa base de datos sigue siendo la que utiliza el backend. El cliente de escritorio no abre conexiones directas a ella.\n\nFlujo: Java Swing → HTTP → servicio backend → base de datos\n\nLa aplicación no requiere navegador ni máquina virtual. Se ejecuta con Java instalado en cada equipo.");info.setEditable(false);info.setFont(new Font(Font.SANS_SERIF,Font.PLAIN,16));info.setBorder(new EmptyBorder(20,20,20,20));p.add(info,BorderLayout.CENTER);return p;}
 
   private void configure(){JTextField url=new JTextField(baseUrl,32);JPanel form=new JPanel(new GridLayout(0,1,5,5));form.add(new JLabel("URL base del servicio backend"));form.add(url);if(JOptionPane.showConfirmDialog(frame,form,"Conexión del cliente",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION){baseUrl=url.getText().trim().replaceAll("/+$","");SETTINGS.put("backend.url",baseUrl);refreshConnection();}}
   private void refreshConnection(){connection.setText("Servicio: "+baseUrl);}
+  private static String httpErrorMessage(int status,String path){
+    boolean clients=path.startsWith("/clientes");
+    boolean shipments=path.startsWith("/envios");
+    boolean tariffs=path.startsWith("/tarifas");
+    boolean payments=path.startsWith("/cobros");
+    boolean guides=path.startsWith("/guias");
+    boolean classifications=path.startsWith("/clasificaciones");
+    boolean routes=path.startsWith("/rutas");
+    boolean deliveries=path.startsWith("/entregas");
+    boolean tracking=path.matches("/envios/[^/]+/estados");
+    boolean operations=path.startsWith("/solicitudes");
+    String detail=switch(status){
+      case 400 -> tariffs?"Datos inválidos (peso no positivo o campo faltante)":tracking||classifications||routes||deliveries?"Datos inválidos (revisa los campos obligatorios y sus formatos)":shipments?"Datos inválidos (peso no positivo o línea de negocio inexistente)":guides?"Datos inválidos (UUID de envío o cobro)": "Datos inválidos";
+      case 401 -> "No autenticado";
+      case 404 -> classifications?"Guía o centro de clasificación no encontrado":routes?"Lote o ruta no encontrado":deliveries?"Ruta o guía no encontrada":tracking?"Guía no encontrada":operations?"Solicitud logística no encontrada":tariffs?"Sin tarifa definida para esa línea, origen y destino":shipments?"Envío no encontrado (en consultas)":clients?"Cliente no encontrado":payments?"Cobro no encontrado (en consultas)":guides?(path.equals("/guias")?"Envío o cobro no encontrado":"Guía no encontrada"):"Recurso no encontrado";
+      case 409 -> classifications?"El envío ya fue clasificado":routes?"El lote ya tiene ruta asignada":deliveries?"Intento ya registrado":tracking?"Transición de estado no válida":clients?"Cliente duplicado":payments?"Cobro duplicado (mismo envío y referencia de operación)":guides?"Ya existe una guía para este envío":"Conflicto en la solicitud";
+      case 422 -> classifications?"Destino no reconocido":routes?"Sin transporte disponible para esa zona y fecha":deliveries?"Falta la evidencia en una entrega":tracking?"Transición de estado no válida":shipments?"Contenido no permitido para el transporte postal":payments?"Pago rechazado por la pasarela o el banco":guides?"El pago no está aprobado o no corresponde al envío":"Solicitud no procesable";
+      case 503 -> "Servicio no disponible";
+      default -> "Error del servicio.";
+    };
+    return "HTTP "+status+": "+detail;
+  }
   private Object request(String method,String path,Object body){
     try{
       String url=baseUrl.replaceAll("/+$","")+path;
       HttpClient client=HttpClient.newHttpClient();
       HttpResponse<String> response=send(client,method,url,body);
-      if(response.statusCode()==401)throw new IllegalStateException("HTTP 401: el servicio en "+baseUrl+" exige autenticación. Esta app no envía tokens; en desarrollo, detén cualquier instancia que ocupe ese puerto y levanta Serpost_Backend con `docker compose up --build` para activar el perfil local.");
       if(response.statusCode()==403)throw new IllegalStateException("HTTP 403: el backend no permite esta operación.");
-      if(response.statusCode()<200||response.statusCode()>=300)throw new IllegalStateException("HTTP "+response.statusCode()+": "+response.body());
+      if(response.statusCode()<200||response.statusCode()>=300)throw new IllegalStateException(httpErrorMessage(response.statusCode(),path,response.body()));
       if(response.body().isBlank())return null;
       try{return JSON.readValue(response.body(),Object.class);}catch(Exception ignored){return response.body();}
-    }catch(Exception e){throw new IllegalStateException(e.getMessage(),e);}
+    }catch(java.net.ConnectException|java.net.http.HttpTimeoutException|java.nio.channels.UnresolvedAddressException e){throw new IllegalStateException("HTTP 503: Servicio no disponible",e);}catch(Exception e){throw new IllegalStateException(e.getMessage(),e);}
+  }
+  private static String httpErrorMessage(int status,String path,String body){
+    String fallback=httpErrorMessage(status,path);
+    if(body==null||body.isBlank())return fallback;
+    try{
+      Object parsed=JSON.readValue(body,Object.class);
+      if(parsed instanceof Map<?,?> raw){
+        @SuppressWarnings("unchecked") Map<String,Object> error=(Map<String,Object>)raw;
+        String message=val(error,"mensaje");
+        if(message.isBlank())message=val(error,"detail");
+        if(!message.isBlank()){
+          Object fields=error.get("campos");
+          return "HTTP "+status+": "+message+(fields instanceof Map<?,?> map&&!map.isEmpty()?" · "+prettyJson(fields):"");
+        }
+      }
+    }catch(Exception ignored){ }
+    return fallback;
   }
   private HttpResponse<String> send(HttpClient client,String method,String url,Object body)throws Exception{
     HttpRequest.Builder builder=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).header("Accept","application/json");
@@ -267,10 +688,10 @@ public final class App {
     else builder.header("Content-Type","application/json; charset=utf-8").method(method,HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body),StandardCharsets.UTF_8));
     return client.send(builder.build(),HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
   }
-  private void runAsync(Runnable task){runAsync(task,this::message);}
-  private void runAsync(Runnable task,Consumer<String> onError){new SwingWorker<Void,Void>(){protected Void doInBackground(){task.run();return null;}protected void done(){try{get();}catch(Exception e){onError.accept(rootMessage(e));}}}.execute();}
+  private void runAsync(Runnable task){runAsync(task,error->{});}
+  private void runAsync(Runnable task,Consumer<String> onError){new SwingWorker<Void,Void>(){protected Void doInBackground(){task.run();return null;}protected void done(){try{get();}catch(Exception e){String error=rootMessage(e);message(error);onError.accept(error);}}}.execute();}
   private static String rootMessage(Exception e){Throwable c=e;while(c.getCause()!=null)c=c.getCause();return c.getMessage()==null?"Error de conexión":c.getMessage();}
-  private void message(String text){SwingUtilities.invokeLater(()->JOptionPane.showMessageDialog(frame,text,"SERPOST",JOptionPane.INFORMATION_MESSAGE));}
+  private void message(String text){SwingUtilities.invokeLater(()->JOptionPane.showMessageDialog(frame,text,"SERPOST",JOptionPane.ERROR_MESSAGE));}
   private boolean confirm(String text){return JOptionPane.showConfirmDialog(frame,text,"Confirmar",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION;}
   @SuppressWarnings("unchecked") private static List<Map<String,Object>> asList(Object o){if(o instanceof List<?> l)return (List<Map<String,Object>>)l;return List.of();}
   private static Map<String,Object> map(Object... kv){Map<String,Object>m=new LinkedHashMap<>();for(int i=0;i<kv.length;i+=2)m.put((String)kv[i],kv[i+1]);return m;}

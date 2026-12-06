@@ -33,9 +33,31 @@ El cliente no crea otra base de datos ni se conecta directamente a ella. La comu
 
 ## Funciones
 
-- Registrar, consultar, actualizar y eliminar clientes.
-- Registrar, consultar, actualizar estados y eliminar envíos.
+- Registrar, consultar por ID, actualizar y eliminar clientes. La aplicación valida los tipos y formatos de documento, nombres, dirección, correo y límites de longitud antes de enviar.
+- El registro de clientes acepta DNI, RUC, CE y pasaporte; teléfono y correo son opcionales.
+- Registrar y consultar envíos por ID, y aplicar su tarifa mediante `PUT /envios/{id_envio}/tarifa`.
+- El registro de envíos requiere UUID válidos y distintos para remitente y destinatario, peso entre 0.001 y 30 kg, contenido de hasta 500 caracteres y una línea de negocio permitida (Personal, Empresarial, Encomienda o Filatelia).
+- Validar y normalizar las direcciones de origen y destino en Envíos. Se comprueba formato y completitud, pero no la correspondencia geográfica real entre distrito, ciudad y código postal.
 - Calcular tarifas con `POST /tarifas/calculos`, mostrando tarifa base, recargos, IGV, total y moneda devueltos por el servicio.
 - Guardar localmente en la boleta el desglose del servicio y continuar desde ella a la guía.
-- Registrar el pago de la boleta con `POST /cobros` y consultar su estado con `GET /cobros/{id_cobro}`; la guía solo se habilita cuando el servicio devuelve `estado_pago: aprobado`.
-- Emitir la guía con `POST /guias` y consultar código, enlace y fecha con `GET /guias/{codigo_guia}`.
+- Registrar y consultar el pago desde la pestaña Cobro mediante `POST /cobros` y `GET /cobros/{id_cobro}`; Boleta muestra el estado y la guía solo se habilita cuando el servicio devuelve `estado_pago: aprobado`.
+- La pestaña Cobro ofrece una interfaz dedicada para `RegistrarCobro`: exige `id_envio` UUID, monto mayor que cero, código de moneda de tres letras y un medio permitido (efectivo, tarjeta o transferencia); requiere referencia de hasta 100 caracteres para pagos digitales y muestra `id_cobro`, `estado_pago` y `fecha_hora`.
+- Los errores locales y las respuestas de error del backend se presentan mediante `JOptionPane.showMessageDialog`, con el mensaje y el estado HTTP cuando están disponibles.
+- Seguir el flujo de guía en orden: generar con `POST /guias`, consultar con `GET /guias/{codigo_guia}` y luego abrir el enlace de seguimiento.
+
+## Logística de envíos
+
+La pestaña **Logística** integra los cuatro servicios del Proceso 2:
+
+- **Clasificación CCPL**: envía guía, centro, peso, ubigeo y tipo de envío a `POST /clasificaciones`; permite consultar el procesamiento asíncrono con `GET /solicitudes/{id_solicitud}`.
+- **Ruta**: asigna lote, zona y fecha con `POST /rutas`; permite consultar la solicitud y luego recuperar la ruta y sus paradas con `GET /rutas/{id_ruta}`.
+- **Distribución**: registra el intento de última milla con `POST /entregas` y consulta sus datos con `GET /entregas/{id_intento}`. Exige evidencia de imagen de firma/foto si el resultado es `entregado`; se puede seleccionar un archivo o indicar una URL/ruta con extensión de imagen compatible.
+- **Trazabilidad**: registra transiciones válidas con `POST /envios/{codigo_guia}/estados` y muestra el historial con `GET /envios/{codigo_guia}/estados`.
+
+El cliente valida campos obligatorios, UUID, formatos de fecha, límites numéricos y longitudes antes de enviar. Para una entrega confirmada exige una referencia de evidencia de imagen de hasta 2048 caracteres (PNG, JPG, GIF, WEBP, BMP o TIFF); la geolocalización es opcional, pero si se envía requiere ambas coordenadas dentro de rango y con hasta seis decimales. Los errores locales y del backend se muestran mediante `JOptionPane.showMessageDialog`. Los servicios requieren el perfil local sin token o una configuración OAuth válida fuera de ese perfil.
+
+## Alcance respecto al documento SOA
+
+El trabajo se limita a los procesos 1 y 2 del documento SOA. El cliente de escritorio implementa el flujo del Proceso 1 (Cliente, Envío, Tarifas, Cobro y Guía/Rastreo) y ahora también las interfaces de los cuatro servicios del Proceso 2: Clasificación CCPL, Ruta, Distribución de última milla y Trazabilidad. Los procesos 3 (Reclamos) y 4 (Filatelia) no forman parte del alcance.
+
+El servicio `Cobro` registra pagos de envíos; no implementa el cobro de productos filatélicos.
