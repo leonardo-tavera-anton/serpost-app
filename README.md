@@ -39,7 +39,7 @@ El cliente no crea otra base de datos ni se conecta directamente a ella. La comu
 - El registro de clientes acepta DNI, RUC, CE y pasaporte; teléfono y correo son opcionales.
 - Registrar y consultar envíos por ID, y aplicar su tarifa mediante `PUT /envios/{id_envio}/tarifa`.
 - El registro de envíos requiere UUID válidos y distintos para remitente y destinatario, peso entre 0.001 y 30 kg, contenido de hasta 500 caracteres y una línea de negocio permitida (Personal, Empresarial, Encomienda o Filatelia).
-- Validar y normalizar las direcciones de origen y destino en Envíos. Se comprueba formato y completitud, pero no la correspondencia geográfica real entre distrito, ciudad y código postal.
+- Validar y normalizar las direcciones de origen y destino en Envíos: son obligatorias, deben tener entre 8 y 150 caracteres e incluir letras y números. Los errores aparecen en rojo bajo cada campo y bloquean el POST y la simulación hasta corregirlos. Hay autocompletado local con direcciones de clientes ya registrados; no consulta servicios externos ni comprueba la correspondencia geográfica real.
 - Calcular tarifas con `POST /tarifas/calculos`, mostrando tarifa base, recargos, IGV, total y moneda devueltos por el servicio.
 - Guardar localmente en la boleta el desglose del servicio y continuar desde ella a la guía.
 - Registrar y consultar el pago desde la pestaña Cobro mediante `POST /cobros` y `GET /cobros/{id_cobro}`; Boleta muestra el estado y la guía solo se habilita cuando el servicio devuelve `estado_pago: aprobado`.

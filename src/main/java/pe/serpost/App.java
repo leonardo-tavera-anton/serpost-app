@@ -179,6 +179,14 @@ public final class App {
     JPanel cell = new JPanel(new BorderLayout(3,4)); cell.setOpaque(false); cell.add(new JLabel(label), BorderLayout.NORTH);
     JTextField input = new JTextField(value, 16); cell.add(input, BorderLayout.CENTER); form.add(cell); return input;
   }
+  private JTextField fieldWithError(JPanel form,String label,String value,JLabel error){
+    JPanel cell=new JPanel(new BorderLayout(3,4));cell.setOpaque(false);cell.add(new JLabel(label),BorderLayout.NORTH);
+    JTextField input=new JTextField(value,16);cell.add(input,BorderLayout.CENTER);cell.add(error,BorderLayout.SOUTH);form.add(cell);return input;
+  }
+  private static JLabel inlineErrorLabel(){
+    JLabel error=new JLabel(" ");error.setForeground(new Color(180,35,35));
+    error.setFont(error.getFont().deriveFont(Font.PLAIN,11f));return error;
+  }
   private JComboBox<String> combo(JPanel form, String label, String... values) {
     JPanel cell = new JPanel(new BorderLayout(3,4)); cell.setOpaque(false); cell.add(new JLabel(label), BorderLayout.NORTH);
     JComboBox<String> input = new JComboBox<>(values); cell.add(input); form.add(cell); return input;
@@ -312,7 +320,7 @@ public final class App {
     JPanel content=new JPanel();content.setOpaque(false);content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
     JButton reload=new JButton("Actualizar lista (GET)"); JPanel title=new JPanel(new BorderLayout());title.setOpaque(false);title.add(new JLabel("REGISTRO Y SIMULACIÓN DE PAQUETES"),BorderLayout.WEST);title.add(reload,BorderLayout.EAST);content.add(title);content.add(Box.createVerticalStrut(8));
     JPanel rules=new JPanel(new FlowLayout(FlowLayout.LEFT,16,8));rules.setBackground(Color.WHITE);rules.setBorder(BorderFactory.createTitledBorder("Reglas de despacho y simulación"));
-    rules.add(new JLabel("Peso máximo permitido (kg): 30"));rules.add(new JLabel("Direcciones: formato validado; geografía no verificada"));JLabel clientCount=new JLabel("Clientes cargados: 0");clientCount.setForeground(new Color(30,110,80));rules.add(clientCount);content.add(rules);content.add(Box.createVerticalStrut(8));
+    rules.add(new JLabel("Peso máximo permitido (kg): 30"));rules.add(new JLabel("Direcciones: letras y números; sugerencias locales"));JLabel clientCount=new JLabel("Clientes cargados: 0");clientCount.setForeground(new Color(30,110,80));rules.add(clientCount);content.add(rules);content.add(Box.createVerticalStrut(8));
     DefaultComboBoxModel<String> senderModel=new DefaultComboBoxModel<>(), recipientModel=new DefaultComboBoxModel<>();
     JComboBox<String> senders=new JComboBox<>(senderModel), recipients=new JComboBox<>(recipientModel);JTextField senderSearch=new JTextField(),recipientSearch=new JTextField();
     final List<Map<String,Object>> clientRows=new ArrayList<>();
@@ -320,25 +328,71 @@ public final class App {
     people.add(labeled("Buscar remitente (nombre, DNI/RUC o UUID)",senderSearch));people.add(labeled("Buscar destinatario (nombre, DNI/RUC o UUID)",recipientSearch));people.add(senders);people.add(recipients);content.add(people);content.add(Box.createVerticalStrut(8));
     JPanel form=new JPanel(new GridLayout(0,4,10,8));form.setOpaque(false);
     JComboBox<String> line=combo(form,"Línea de negocio","Personal","Empresarial","Encomienda","Filatelia");
-    JTextField senderId=field(form,"UUID remitente",""),recipientId=field(form,"UUID destinatario",""),origin=field(form,"Origen",""),destination=field(form,"Destino",""),weight=field(form,"Peso paquete (kg)","1.5"),description=field(form,"Contenido / Descripción","");
+    JTextField senderId=field(form,"UUID remitente",""),recipientId=field(form,"UUID destinatario","");
+    JLabel originError=inlineErrorLabel(),destinationError=inlineErrorLabel();
+    JTextField origin=fieldWithError(form,"Origen","",originError),destination=fieldWithError(form,"Destino","",destinationError);
+    JTextField weight=field(form,"Peso paquete (kg)","1.5"),description=field(form,"Contenido / Descripción","");
     senderId.setEditable(false);recipientId.setEditable(false);
-    origin.setToolTipText("Formato: Av. Brasil 123, Miraflores, Lima, Perú");
-    destination.setToolTipText("Formato: Av. Brasil 123, Miraflores, Lima, Perú");
+    List<String> addressSuggestions=new ArrayList<>();
+    installAddressAutocomplete(origin,addressSuggestions);installAddressAutocomplete(destination,addressSuggestions);
+    origin.setToolTipText("Escribe para sugerir direcciones de clientes existentes. Incluye letras y números.");
+    destination.setToolTipText("Escribe para sugerir direcciones de clientes existentes. Incluye letras y números.");
     senders.addActionListener(e->senderId.setText(selectedClientId(senders.getSelectedItem(),clientRows)));
     recipients.addActionListener(e->recipientId.setText(selectedClientId(recipients.getSelectedItem(),clientRows)));
     content.add(form);
     JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton add=new JButton("Subir envío (POST)"),consult=new JButton("Consultar seleccionado (GET)"),simulate=new JButton("Simular envío");add.setBackground(new Color(35,100,160));add.setForeground(Color.WHITE);actions.add(add);actions.add(consult);actions.add(simulate);content.add(actions);
-    DefaultTableModel m=model("ID","Línea","Origen","Destino","Peso","Contenido","Estado");JTable t=table(m);JLabel msg=new JLabel(" ");final List<Map<String,Object>> rows=new ArrayList<>();
+    DefaultTableModel m=model("ID","Línea","Origen","Destino","Peso","Contenido","Estado");JTable t=table(m);JLabel msg=new JLabel(" ");final List<Map<String,Object>> rows=new ArrayList<>();Map<String,Object> lastSubmittedShipment=new LinkedHashMap<>();
     JPanel tableBox=new JPanel(new BorderLayout(4,4));tableBox.setOpaque(false);tableBox.setBorder(BorderFactory.createEmptyBorder(8,0,0,0));tableBox.add(new JLabel("Envíos registrados"),BorderLayout.NORTH);tableBox.add(new JScrollPane(t),BorderLayout.CENTER);content.add(tableBox);
-    Runnable loadClients=()->runAsync(()->{var result=request("GET","/clientes",null);clientRows.clear();clientRows.addAll(asList(result));SwingUtilities.invokeLater(()->{populateClientChoices(senderModel,clientRows,"remitente",senderSearch.getText());populateClientChoices(recipientModel,clientRows,"destinatario",recipientSearch.getText());clientCount.setText("Clientes cargados: "+clientRows.size());});},error->msg.setText("No se pudieron cargar los clientes para los envíos: "+error));
+    Runnable loadClients=()->runAsync(()->{
+      var result=asList(request("GET","/clientes",null));clientRows.clear();clientRows.addAll(result);
+      List<String> savedAddresses=new ArrayList<>();
+      for(var client:result){String address=val(client,"direccion").trim();if(!address.isBlank()&&!savedAddresses.contains(address))savedAddresses.add(address);}
+      SwingUtilities.invokeLater(()->{
+        addressSuggestions.clear();addressSuggestions.addAll(savedAddresses);
+        populateClientChoices(senderModel,clientRows,"remitente",senderSearch.getText());
+        populateClientChoices(recipientModel,clientRows,"destinatario",recipientSearch.getText());
+        clientCount.setText("Clientes cargados: "+clientRows.size());
+      });
+    },error->msg.setText("No se pudieron cargar los clientes para los envíos: "+error));
     refreshShipmentClients=loadClients;
     senderSearch.getDocument().addDocumentListener(filterListener(()->populateClientChoices(senderModel,clientRows,"remitente",senderSearch.getText())));
     recipientSearch.getDocument().addDocumentListener(filterListener(()->populateClientChoices(recipientModel,clientRows,"destinatario",recipientSearch.getText())));
     Runnable load=()->runAsync(()->{var result=request("GET","/envios",null);rows.clear();rows.addAll(asList(result));SwingUtilities.invokeLater(()->{m.setRowCount(0);for(var x:rows)m.addRow(new Object[]{shortId(x),val(x,"linea_negocio"),val(x,"origen"),val(x,"destino"),val(x,"peso_kg"),val(x,"contenido"),val(x,"estado")});msg.setText("Envíos cargados: "+rows.size());});},error->msg.setText(error));
-    java.util.function.BooleanSupplier validateText=()->{origin.setText(normalizeAddress(origin.getText()));destination.setText(normalizeAddress(destination.getText()));if(origin.getText().length()>150||destination.getText().length()>150){shipmentValidationError(msg,"Origen y destino no pueden superar 150 caracteres.");return false;}String error=addressError(origin.getText());if(error!=null){shipmentValidationError(msg,"Origen: "+error);return false;}error=addressError(destination.getText());if(error!=null){shipmentValidationError(msg,"Destino: "+error);return false;}if(description.getText().trim().isBlank()||description.getText().trim().length()>500||!plausibleText(description.getText(),5)||containsGarbageText(description.getText())){shipmentValidationError(msg,"Contenido inválido; debe tener entre 1 y 500 caracteres e indicar el contenido del paquete.");return false;}return true;};
+    boolean[] addressValidationStarted={false};
+    java.util.function.BooleanSupplier validateAddresses=()->{
+      String originMessage=addressError(origin.getText()),destinationMessage=addressError(destination.getText());
+      originError.setText(originMessage==null?" ":originMessage);destinationError.setText(destinationMessage==null?" ":destinationMessage);
+      return originMessage==null&&destinationMessage==null;
+    };
+    Runnable refreshAddressErrors=()->{if(addressValidationStarted[0])validateAddresses.getAsBoolean();};
+    origin.getDocument().addDocumentListener(filterListener(refreshAddressErrors));
+    destination.getDocument().addDocumentListener(filterListener(refreshAddressErrors));
+    java.util.function.BooleanSupplier validateText=()->{
+      addressValidationStarted[0]=true;
+      if(!validateAddresses.getAsBoolean()){msg.setText("Corrige las direcciones marcadas en rojo.");return false;}
+      if(description.getText().trim().isBlank()||description.getText().trim().length()>500||!plausibleText(description.getText(),5)||containsGarbageText(description.getText())){shipmentValidationError(msg,"Contenido inválido; debe tener entre 1 y 500 caracteres e indicar el contenido del paquete.");return false;}
+      return true;
+    };
     java.util.function.BooleanSupplier validate=()->{try{double kg=parseWeight(weight.getText());if(!Double.isFinite(kg))throw new IllegalArgumentException("El peso debe ser numérico.");if(kg<0.001||kg>30)throw new IllegalArgumentException("El peso debe ser al menos 0.001 kg y no superar 30 kg.");if(senderId.getText().isBlank()||recipientId.getText().isBlank())throw new IllegalArgumentException("Selecciona remitente y destinatario.");if(!isCanonicalUuid(senderId.getText())||!isCanonicalUuid(recipientId.getText()))throw new IllegalArgumentException("Selecciona UUID válidos.");if(senderId.getText().equals(recipientId.getText()))throw new IllegalArgumentException("Remitente y destinatario deben ser distintos.");msg.setText("Reglas locales correctas.");return true;}catch(Exception ex){shipmentValidationError(msg,ex.getMessage());return false;}};
     simulate.addActionListener(e->{if(validateText.getAsBoolean()&&validate.getAsBoolean())JOptionPane.showMessageDialog(frame,"El paquete cumple las reglas de formato y está listo para enviarse al backend.","Simulación",JOptionPane.INFORMATION_MESSAGE);});
-    add.addActionListener(e->{if(!validateText.getAsBoolean()||!validate.getAsBoolean())return;double kilograms=parseWeight(weight.getText());Map<String,Object>d=map("id_remitente",senderId.getText().trim(),"id_destinatario",recipientId.getText().trim(),"origen",origin.getText().trim(),"destino",destination.getText().trim(),"peso_kg",kilograms,"contenido",description.getText().trim(),"linea_negocio",line.getSelectedItem());runAsync(()->{Map<String,Object> created=asMap(request("POST","/envios",d));String shipmentId=requiredValue(created,"id_envio");SwingUtilities.invokeLater(()->{msg.setText("Envío registrado · UUID aleatorio: "+shipmentId);load.run();});});});
+    add.addActionListener(e->{
+      if(!validateText.getAsBoolean()||!validate.getAsBoolean())return;
+      double kilograms=parseWeight(weight.getText());
+      Map<String,Object> payload=map("id_remitente",senderId.getText().trim(),"id_destinatario",recipientId.getText().trim(),
+          "origen",normalizeAddress(origin.getText()),"destino",normalizeAddress(destination.getText()),
+          "peso_kg",kilograms,"contenido",description.getText().trim(),"linea_negocio",line.getSelectedItem());
+      if(isDuplicateShipment(lastSubmittedShipment,payload)||rows.stream().anyMatch(existing->isDuplicateShipment(existing,payload))){
+        showError(msg,"Ya existe un envío con los mismos datos. Cambia algún dato antes de volver a registrarlo.");return;
+      }
+      add.setEnabled(false);
+      runAsync(()->{
+        Map<String,Object> created=asMap(request("POST","/envios",payload));String shipmentId=requiredValue(created,"id_envio");
+        SwingUtilities.invokeLater(()->{
+          lastSubmittedShipment.clear();lastSubmittedShipment.putAll(payload);
+          msg.setText("Envío registrado · UUID aleatorio: "+shipmentId);add.setEnabled(true);load.run();
+        });
+      },error->add.setEnabled(true));
+    });
     consult.addActionListener(e->{int selectedRow=t.getSelectedRow();if(selectedRow<0){showError(msg,"Selecciona un envío de la tabla para consultar.");return;}Map<String,Object> selectedShipment=rows.get(t.convertRowIndexToModel(selectedRow));String id=idOf(selectedShipment);runAsync(()->{Map<String,Object> details=asMap(request("GET","/envios/"+enc(id),null));SwingUtilities.invokeLater(()->{origin.setText(val(details,"origen"));destination.setText(val(details,"destino"));weight.setText(val(details,"peso_kg"));description.setText(val(details,"contenido"));line.setSelectedItem(val(details,"linea_negocio"));senderId.setText(val(details,"id_remitente"));recipientId.setText(val(details,"id_destinatario"));msg.setText("Envío consultado: "+id);});});});
     reload.addActionListener(e->{loadClients.run();load.run();});
     JScrollPane scroll=new JScrollPane(content);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);p.add(scroll,BorderLayout.CENTER);p.add(msg,BorderLayout.SOUTH);loadClients.run();load.run();return p;
@@ -351,37 +405,58 @@ public final class App {
   private void showError(JLabel status,String text){if(status!=null)status.setText(text);message(text);}
   private static String normalizeAddress(String value){
     if(value==null)return "";
-    String normalized=value.trim()
+    return value.trim()
+      .replaceAll("\\s*,\\s*",", ").replaceAll("\\s+"," ").trim();
+  }
+  private static String canonicalAddress(String value){
+    return normalizeAddress(value)
       .replaceAll("(?iu)\\bAv\\.(?=\\s|,|$)|\\bAv\\b","Avenida")
       .replaceAll("(?iu)\\bJr\\.(?=\\s|,|$)|\\bJr\\b","Jirón")
       .replaceAll("(?iu)\\bMz\\.(?=\\s|,|$)|\\bMz\\b","Manzana")
       .replaceAll("(?iu)\\bLt\\.(?=\\s|,|$)|\\bLt\\b","Lote")
       .replaceAll("(?iu)\\bDpto\\.(?=\\s|,|$)|\\bDpto\\b","Departamento");
-    return normalized.replaceAll("\\s*,\\s*",", ").replaceAll("\\s+"," ").trim();
+  }
+  private static boolean isDuplicateShipment(Map<String,Object> existing,Map<String,Object> candidate){
+    Object existingWeight=existing.get("peso_kg"),candidateWeight=candidate.get("peso_kg");
+    if(!(existingWeight instanceof Number oldNumber)||!(candidateWeight instanceof Number newNumber))return false;
+    return val(existing,"id_remitente").equals(val(candidate,"id_remitente"))
+        &&val(existing,"id_destinatario").equals(val(candidate,"id_destinatario"))
+        &&Double.compare(oldNumber.doubleValue(),newNumber.doubleValue())==0
+        &&val(existing,"contenido").equals(val(candidate,"contenido"))
+        &&val(existing,"linea_negocio").equals(val(candidate,"linea_negocio"))
+        &&canonicalAddress(val(existing,"origen")).equals(canonicalAddress(val(candidate,"origen")))
+        &&canonicalAddress(val(existing,"destino")).equals(canonicalAddress(val(candidate,"destino")));
   }
   private static boolean containsGarbageText(String value){return value.matches("(?iu).*(\\basdf\\b|\\bqwerty\\b|\\bno\\s+s[eé]\\b|\\ben\\s+la\\s+esquina\\b|\\btest\\b|\\bprueba\\b).*");}
   private static String addressError(String address){
-    String normalized=normalizeAddress(address);
-    if(containsGarbageText(normalized))return "quita texto inválido (ej. «asdf» o «en la esquina»).";
-    if(!plausibleText(normalized,15))return "la dirección contiene texto inválido.";
-    String[] parts=normalized.split(",");
-    if(parts.length<4)return "incluye vía y número, distrito, ciudad y país o código postal.";
-    String street=parts[0].trim();
-    if(!street.matches("(?iu).*\\b(?:calle|avenida|jir[oó]n)\\b.*"))return "indica Calle, Avenida o Jirón.";
-    if(street.matches("(?iu).*\\b\\d{7,}\\b.*"))return "el número exterior parece inválido.";
-    boolean manzana=normalized.matches("(?iu).*\\bmanzana\\s+[\\p{L}\\p{N}-]+.*");
-    boolean lote=normalized.matches("(?iu).*\\blote\\s+[\\p{L}\\p{N}-]+.*");
-    boolean exteriorNumber=street.matches("(?iu).*\\b\\d{1,6}[a-z]?(?:-\\d{1,6})?\\b.*");
-    if(!exteriorNumber&&!(manzana&&lote))return "indica número exterior o manzana y lote.";
-    if(normalized.matches("(?iu).*(\\burbanizaci[oó]n\\b|\\burb\\.(?=\\s|,|$)|\\burb\\b).*")&&!(manzana&&lote))return "la urbanización requiere manzana y lote.";
-    boolean building=normalized.matches("(?iu).*\\b(?:edificio|edif\\.?|torre|condominio|residencial)\\b.*");
-    boolean apartment=normalized.matches("(?iu).*\\b(?:departamento|apartamento|dpto\\.?|apto\\.?|interior|int\\.?)\\s*(?:n[°º.]?\\s*)?[\\p{L}\\p{N}-]+.*");
-    if(building&&!apartment)return "indica el número de departamento del edificio.";
-    if(!plausibleText(street,8))return "la vía o número no parece válido.";
-    if(!plausibleText(parts[parts.length-3].trim(),3)||!plausibleText(parts[parts.length-2].trim(),3))return "indica un distrito y una ciudad válidos.";
-    String countryOrPostal=parts[parts.length-1].trim();
-    if(!countryOrPostal.matches("\\d{4,10}")&&!plausibleText(countryOrPostal,3))return "indica un país o código postal válido.";
+    String normalized=address==null?"":address.trim();
+    if(normalized.isEmpty())return "La dirección es obligatoria.";
+    if(normalized.length()<8)return "Ingresa al menos 8 caracteres.";
+    if(normalized.length()>150)return "No puede superar 150 caracteres.";
+    if(!normalized.matches("(?s)(?=.*\\p{L})(?=.*\\p{N})[\\p{L}\\p{M}\\p{N}\\s.,#/'()°º-]+"))
+      return "Incluye letras y números (dirección y numeración).";
     return null;
+  }
+
+  private static void installAddressAutocomplete(JTextField field,List<String> addresses){
+    JPopupMenu suggestions=new JPopupMenu();boolean[] selecting={false};
+    Runnable update=()->{
+      if(selecting[0])return;
+      String input=field.getText().trim(),query=input.toLowerCase(Locale.ROOT);
+      if(query.length()<3||!field.isShowing()){suggestions.setVisible(false);return;}
+      List<String> matches=addresses.stream()
+          .filter(address->address.toLowerCase(Locale.ROOT).contains(query)&&!address.equalsIgnoreCase(input))
+          .limit(6).toList();
+      suggestions.setVisible(false);suggestions.removeAll();
+      for(String address:matches){
+        JMenuItem choice=new JMenuItem(address);
+        choice.addActionListener(event->{selecting[0]=true;suggestions.setVisible(false);field.setText(address);selecting[0]=false;});
+        suggestions.add(choice);
+      }
+      if(!matches.isEmpty())suggestions.show(field,0,field.getHeight());
+    };
+    field.getDocument().addDocumentListener(filterListener(update));
+    field.addActionListener(event->suggestions.setVisible(false));
   }
   private static boolean plausibleText(String value,int minLength){
     if(value==null)return false;
