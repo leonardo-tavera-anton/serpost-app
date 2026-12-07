@@ -42,6 +42,10 @@ public final class App {
   private Component cobroTab;
   private Component logisticsTab;
   private String pendingCobroShipmentId = "";
+  private String lastErrorMessage = "";
+  private long lastErrorMessageAt;
+  private boolean errorDialogVisible;
+  private boolean handlingAsyncError;
   private JTextField logisticsGuideCodeField;
   private Runnable refreshGuide = () -> {};
   private Runnable refreshRates = () -> {};
@@ -68,7 +72,7 @@ public final class App {
     JPanel workflow = new JPanel(new BorderLayout());
     workflow.setBackground(Color.WHITE);
     workflow.setBorder(new EmptyBorder(9, 18, 9, 18));
-    JLabel steps = new JLabel("FLUJO DE SERVICIO    01 Cliente  >  02 Envío  >  03 Tarifa  >  04 Boleta  >  05 Cobro  >  06 Guía  >  07 Logística");
+    JLabel steps = new JLabel("FLUJO DE SERVICIO    Cliente  >  Envío  >  Tarifa  >  Boleta  >  Cobro  >  Guía  >  Logística");
     steps.setForeground(TEXT);
     steps.setFont(steps.getFont().deriveFont(Font.BOLD, 12f));
     steps.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
@@ -78,17 +82,17 @@ public final class App {
     top.add(workflow, BorderLayout.SOUTH);
     tabs = new JTabbedPane();
     tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
-    tabs.addTab("01 Clientes", clientsPanel());
-    tabs.addTab("02 Envíos", shipmentsPanel());
-    tabs.addTab("03 Tarifa", ratesPanel());
-    receiptTab = receiptPanel(); tabs.addTab("04 Boleta", receiptTab);
-    cobroTab = cobrosPanel(); tabs.addTab("05 Cobro", cobroTab);
-    guideTab=guidePanel();tabs.addTab("06 Guía", guideTab);
-    logisticsTab = logisticsPanel(); tabs.addTab("07 Logística", logisticsTab);
+    tabs.addTab("Clientes", clientsPanel());
+    tabs.addTab("Envíos", shipmentsPanel());
+    tabs.addTab("Tarifa", ratesPanel());
+    receiptTab = receiptPanel(); tabs.addTab("Boleta", receiptTab);
+    cobroTab = cobrosPanel(); tabs.addTab("Cobro", cobroTab);
+    guideTab=guidePanel();tabs.addTab("Guía", guideTab);
+    logisticsTab = logisticsPanel(); tabs.addTab("Logística", logisticsTab);
     tabs.addTab("Herramientas", adminPanel());
     tabs.addTab("Pruebas", backendTestsPanel());
     tabs.addTab("Arquitectura", architecturePanel());
-    String[] workflowSteps={"01 Cliente","02 Envío","03 Tarifa","04 Boleta","05 Cobro","06 Guía","07 Logística"};
+    String[] workflowSteps={"Cliente","Envío","Tarifa","Boleta","Cobro","Guía","Logística"};
     tabs.addChangeListener(event->{
       int selected=tabs.getSelectedIndex();
       steps.setText(selected>=0&&selected<workflowSteps.length
@@ -344,7 +348,7 @@ public final class App {
   private static String selectedClientId(Object choice,List<Map<String,Object>> clients){if(choice==null)return "";String value=String.valueOf(choice);for(var c:clients){String label=clientLabel(c);if(label.equals(value))return idOf(c);}return "";}
   private static boolean isCanonicalUuid(String value){if(value==null)return false;String normalized=value.trim();try{return UUID.fromString(normalized).toString().equalsIgnoreCase(normalized);}catch(IllegalArgumentException ex){return false;}}
   private void shipmentValidationError(JLabel status,String reason){showError(status,"HTTP 400: "+reason);}
-  private void showError(JLabel status,String text){if(status!=null)status.setText(text);JOptionPane.showMessageDialog(frame,text,"SERPOST",JOptionPane.ERROR_MESSAGE);}
+  private void showError(JLabel status,String text){if(status!=null)status.setText(text);message(text);}
   private static String normalizeAddress(String value){
     if(value==null)return "";
     String normalized=value.trim()
@@ -427,8 +431,6 @@ public final class App {
     JPanel content=new JPanel();content.setOpaque(false);content.setLayout(new BoxLayout(content,BoxLayout.Y_AXIS));
     JPanel selection=new JPanel(new BorderLayout(8,6));selection.setBackground(Color.WHITE);selection.setBorder(BorderFactory.createTitledBorder("Envío asociado al cobro"));JComboBox<String> shipmentsBox=new JComboBox<>();JButton reload=new JButton("Actualizar envíos (GET)");selection.add(shipmentsBox,BorderLayout.CENTER);selection.add(reload,BorderLayout.EAST);content.add(selection);content.add(Box.createVerticalStrut(8));
     JPanel form=new JPanel(new GridLayout(0,2,10,8));form.setBackground(Color.WHITE);form.setBorder(BorderFactory.createTitledBorder("Entrada · POST /cobros"));JTextField shipmentId= new JTextField(),amount=new JTextField(),currency=new JTextField();JComboBox<String> method= new JComboBox<>(new String[]{"efectivo","tarjeta","transferencia"});JTextField reference=new JTextField();shipmentId.setEditable(false);amount.setEditable(false);currency.setEditable(false);form.add(labeled("id_envio (UUID obligatorio)",shipmentId));form.add(labeled("monto de tarifa aplicada",amount));form.add(labeled("moneda de tarifa aplicada",currency));form.add(labeled("medio_pago",method));form.add(labeled("referencia_operacion (requerida en pagos digitales)",reference));content.add(form);content.add(Box.createVerticalStrut(8));
-    JTextArea rules=new JTextArea("Reglas del servicio\n• id_envio: UUID obligatorio; selecciona un envío existente.\n• monto: número mayor que 0.\n• moneda: texto obligatorio; se completa con la tarifa cuando está disponible.\n• medio_pago: efectivo, tarjeta o transferencia.\n• referencia_operacion: obligatoria para tarjeta y transferencia; opcional para efectivo.\n• La respuesta del servicio confirma estado_pago (aprobado o rechazado) y fecha_hora (ISO 8601).");
-    rules.setEditable(false);rules.setLineWrap(true);rules.setWrapStyleWord(true);rules.setBackground(new Color(248,250,252));rules.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createTitledBorder("Reglas de validación"),new EmptyBorder(6,8,6,8)));content.add(rules);content.add(Box.createVerticalStrut(8));
     JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT));actions.setOpaque(false);JButton register=new JButton("Registrar cobro (POST)"),consult=new JButton("Consultar cobro (GET)"),continueGuide=new JButton("Continuar a Guía");JTextField cobroId=new JTextField(22);actions.add(register);actions.add(new JLabel("id_cobro:"));actions.add(cobroId);actions.add(consult);actions.add(continueGuide);content.add(actions);continueGuide.setEnabled(false);
     JPanel result=new JPanel(new GridLayout(0,1,5,5));result.setBackground(Color.WHITE);result.setBorder(BorderFactory.createTitledBorder("Salida del servicio"));JLabel resultId=new JLabel("id_cobro: —"),resultState=new JLabel("estado_pago: —"),resultDate=new JLabel("fecha_hora: —");result.add(resultId);result.add(resultState);result.add(resultDate);content.add(result);
     JLabel status=new JLabel("Selecciona un envío para preparar el registro.");content.add(Box.createVerticalStrut(8));content.add(status);
@@ -561,10 +563,10 @@ public final class App {
   private JPanel logisticsPanel() {
     JPanel panel=page("Logística de envíos","Clasificación CCPL, asignación de rutas, entregas de última milla y trazabilidad.");
     JTabbedPane services=new JTabbedPane();
-    services.addTab("07.1 Clasificación",classificationLogisticsPanel());
-    services.addTab("07.2 Ruta",routeLogisticsPanel());
-    services.addTab("07.3 Distribución",deliveryLogisticsPanel());
-    services.addTab("07.4 Trazabilidad",trackingLogisticsPanel());
+    services.addTab("Clasificación",classificationLogisticsPanel());
+    services.addTab("Ruta",routeLogisticsPanel());
+    services.addTab("Distribución",deliveryLogisticsPanel());
+    services.addTab("Trazabilidad",trackingLogisticsPanel());
     panel.add(services,BorderLayout.CENTER);
     return panel;
   }
@@ -829,7 +831,7 @@ public final class App {
   private JPanel adminPanel(){
     JPanel p=page("Administración de Operaciones y Reglas", "Endpoints disponibles, simulación local de reglas y operaciones del backend.");
     JPanel shell=new JPanel(new BorderLayout(8,8));shell.setOpaque(false);JPanel banner=new JPanel(new BorderLayout());banner.setOpaque(false);banner.add(new JLabel("PANEL DE ADMINISTRACIÓN · ENDPOINTS, REGLAS Y CONTROL CRUD"),BorderLayout.WEST);JLabel permissions=new JLabel("GET · POST · PUT   |   DELETE protegido");permissions.setForeground(new Color(30,110,80));banner.add(permissions,BorderLayout.EAST);
-    JTabbedPane sections=new JTabbedPane();sections.addTab("1. Reglas y Tarifario",ruleSimulationPanel());sections.addTab("2. Consola Endpoints",endpointConsolePanel());sections.addTab("3. Gestión POST / PUT / GET",crudConsolePanel());sections.addTab("4. Zona Peligrosa (DELETE)",deletePanel());shell.add(banner,BorderLayout.NORTH);shell.add(sections,BorderLayout.CENTER);p.add(shell,BorderLayout.CENTER);return p;
+    JTabbedPane sections=new JTabbedPane();sections.addTab("Reglas y Tarifario",ruleSimulationPanel());sections.addTab("Consola Endpoints",endpointConsolePanel());sections.addTab("Gestión POST / PUT / GET",crudConsolePanel());sections.addTab("Zona Peligrosa (DELETE)",deletePanel());shell.add(banner,BorderLayout.NORTH);shell.add(sections,BorderLayout.CENTER);p.add(shell,BorderLayout.CENTER);return p;
   }
 
   private JPanel ruleSimulationPanel(){
@@ -924,9 +926,17 @@ public final class App {
     return client.send(builder.build(),HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
   }
   private void runAsync(Runnable task){runAsync(task,error->{});}
-  private void runAsync(Runnable task,Consumer<String> onError){new SwingWorker<Void,Void>(){protected Void doInBackground(){task.run();return null;}protected void done(){try{get();}catch(Exception e){String error=rootMessage(e);message(error);onError.accept(error);}}}.execute();}
+  private void runAsync(Runnable task,Consumer<String> onError){new SwingWorker<Void,Void>(){protected Void doInBackground(){task.run();return null;}protected void done(){try{get();}catch(Exception e){String error=rootMessage(e);handlingAsyncError=true;try{onError.accept(error);}finally{handlingAsyncError=false;}message(error);}}}.execute();}
   private static String rootMessage(Exception e){Throwable c=e;while(c.getCause()!=null)c=c.getCause();return c.getMessage()==null?"Error de conexión":c.getMessage();}
-  private void message(String text){SwingUtilities.invokeLater(()->JOptionPane.showMessageDialog(frame,text,"SERPOST",JOptionPane.ERROR_MESSAGE));}
+  private void message(String text){
+    if(!SwingUtilities.isEventDispatchThread()){SwingUtilities.invokeLater(()->message(text));return;}
+    if(handlingAsyncError)return;
+    long now=System.nanoTime();
+    if(errorDialogVisible||text.equals(lastErrorMessage)&&now-lastErrorMessageAt<1_500_000_000L)return;
+    errorDialogVisible=true;lastErrorMessage=text;lastErrorMessageAt=now;
+    try{JOptionPane.showMessageDialog(frame,text,"SERPOST",JOptionPane.ERROR_MESSAGE);}
+    finally{errorDialogVisible=false;}
+  }
   private boolean confirm(String text){return JOptionPane.showConfirmDialog(frame,text,"Confirmar",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION;}
   @SuppressWarnings("unchecked") private static List<Map<String,Object>> asList(Object o){if(o instanceof List<?> l)return (List<Map<String,Object>>)l;return List.of();}
   private static Map<String,Object> map(Object... kv){Map<String,Object>m=new LinkedHashMap<>();for(int i=0;i<kv.length;i+=2)m.put((String)kv[i],kv[i+1]);return m;}

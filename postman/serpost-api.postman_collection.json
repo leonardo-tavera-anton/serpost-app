@@ -1,0 +1,557 @@
+{
+  "info": {
+    "_postman_id": "c0ef6c93-22cb-452d-aa9d-fbaae1500fc1",
+    "name": "SERPOST API",
+    "description": "Solicitudes del flujo 01 Clientes → 02 Envíos → 03 Tarifa → 04 Boleta → 05 Cobro → 06 Guía → 07 Logística. Importa la colección y ejecuta cada carpeta en orden. Los scripts guardan automáticamente los UUID y códigos devueltos por la API. El backend debe estar disponible en {{baseUrl}} y el perfil local no requiere token. Las operaciones logísticas son asíncronas: vuelve a enviar la consulta de solicitud hasta que estado sea completada. La boleta no tiene endpoint propio; se construye a partir de la tarifa aplicada al envío. La carpeta final contiene un DELETE manual y destructivo.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8081", "type": "string" },
+    { "key": "id_remitente", "value": "", "type": "string" },
+    { "key": "id_destinatario", "value": "", "type": "string" },
+    { "key": "id_cliente", "value": "", "type": "string" },
+    { "key": "id_envio", "value": "", "type": "string" },
+    { "key": "id_cobro", "value": "", "type": "string" },
+    { "key": "codigo_guia", "value": "", "type": "string" },
+    { "key": "id_solicitud_clasificacion", "value": "", "type": "string" },
+    { "key": "id_lote", "value": "", "type": "string" },
+    { "key": "id_solicitud_ruta", "value": "", "type": "string" },
+    { "key": "fecha_reparto", "value": "", "type": "string" },
+    { "key": "id_ruta", "value": "", "type": "string" },
+    { "key": "id_intento", "value": "", "type": "string" }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('La respuesta HTTP es exitosa (2xx)', function () {",
+          "    pm.expect(pm.response.code).to.be.within(200, 299);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Clientes",
+      "description": "CRUD de clientes. Crea primero un remitente y un destinatario para reutilizar sus UUID al registrar un envío.",
+      "item": [
+        {
+          "name": "Listar clientes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/clientes" },
+            "description": "Lista todos los clientes. También corresponde al botón de comprobación GET de clientes."
+          }
+        },
+        {
+          "name": "Crear remitente",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipo_documento\": \"DNI\",\n  \"numero_documento\": \"45678912\",\n  \"nombres\": \"Maria Elena Ramos\",\n  \"direccion\": \"Av. Brasil 123, Miraflores, Lima\",\n  \"telefono\": \"999111222\",\n  \"correo\": \"maria.ramos@example.com\",\n  \"rol\": \"remitente\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/clientes" },
+            "description": "Registra el remitente. El script guarda id_cliente como id_remitente."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('La respuesta incluye id_cliente', function () {",
+                "    const body = pm.response.json();",
+                "    pm.expect(body.id_cliente).to.be.a('string').and.not.empty;",
+                "    pm.collectionVariables.set('id_remitente', body.id_cliente);",
+                "    pm.collectionVariables.set('id_cliente', body.id_cliente);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Crear destinatario",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipo_documento\": \"DNI\",\n  \"numero_documento\": \"65432198\",\n  \"nombres\": \"Jose Luis Torres\",\n  \"direccion\": \"Jr. Lima 456, Cercado, Lima\",\n  \"telefono\": \"999333444\",\n  \"correo\": \"jose.torres@example.com\",\n  \"rol\": \"destinatario\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/clientes" },
+            "description": "Registra el destinatario. El script guarda id_cliente como id_destinatario."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('La respuesta incluye id_cliente', function () {",
+                "    const body = pm.response.json();",
+                "    pm.expect(body.id_cliente).to.be.a('string').and.not.empty;",
+                "    pm.collectionVariables.set('id_destinatario', body.id_cliente);",
+                "    pm.collectionVariables.set('id_cliente', body.id_cliente);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Consultar cliente",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/clientes/{{id_cliente}}" },
+            "description": "Consulta el cliente indicado por id_cliente. Después de crear destinatario, la variable apunta a ese registro."
+          }
+        },
+        {
+          "name": "Actualizar cliente",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipo_documento\": \"DNI\",\n  \"numero_documento\": \"65432198\",\n  \"nombres\": \"Jose Luis Torres\",\n  \"direccion\": \"Jr. Lima 456, Cercado, Lima\",\n  \"telefono\": \"999333444\",\n  \"correo\": \"jose.torres@example.com\",\n  \"rol\": \"destinatario\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/clientes/{{id_cliente}}" },
+            "description": "Actualiza el cliente guardado en id_cliente. Ajusta el cuerpo al registro que quieras modificar."
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Envíos",
+      "description": "Registra y consulta envíos. Requiere haber creado remitente y destinatario en el paso 01.",
+      "item": [
+        {
+          "name": "Listar envíos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/envios" },
+            "description": "Lista envíos. También corresponde al botón de comprobación GET de envíos."
+          }
+        },
+        {
+          "name": "Registrar envío",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_remitente\": \"{{id_remitente}}\",\n  \"id_destinatario\": \"{{id_destinatario}}\",\n  \"origen\": \"Av. Brasil 123, Miraflores, Lima, Peru\",\n  \"destino\": \"Jr. Lima 456, Cercado, Lima, Peru\",\n  \"peso_kg\": 1.5,\n  \"contenido\": \"Libros y documentos\",\n  \"linea_negocio\": \"Personal\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/envios" },
+            "description": "Crea un envío y almacena la respuesta id_envio para los siguientes pasos. Remitente y destinatario deben ser UUID existentes y distintos; peso permitido por el cliente: 0.001 a 30 kg."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('La respuesta incluye id_envio', function () {",
+                "    const body = pm.response.json();",
+                "    pm.expect(body.id_envio).to.be.a('string').and.not.empty;",
+                "    pm.collectionVariables.set('id_envio', body.id_envio);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Consultar envío",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/envios/{{id_envio}}" },
+            "description": "Consulta el envío creado en el paso anterior."
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Tarifa",
+      "description": "Calcula el desglose y luego aplica la tarifa al envío.",
+      "item": [
+        {
+          "name": "Calcular tarifa",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"linea_negocio\": \"Personal\",\n  \"peso_kg\": 1.5,\n  \"origen\": \"Av. Brasil 123, Miraflores, Lima, Peru\",\n  \"destino\": \"Jr. Lima 456, Cercado, Lima, Peru\",\n  \"tipo_servicio\": \"Estándar\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/tarifas/calculos" },
+            "description": "Calcula la tarifa. La API debe devolver tarifa_base, recargos, igv, tarifa_total y moneda; esos valores se guardan para la solicitud Aplicar tarifa."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('La respuesta incluye el desglose de tarifa', function () {",
+                "    const body = pm.response.json();",
+                "    ['tarifa_base', 'recargos', 'igv', 'tarifa_total', 'moneda'].forEach(function (key) {",
+                "        pm.expect(body).to.have.property(key);",
+                "    });",
+                "    pm.collectionVariables.set('tarifa_base', body.tarifa_base);",
+                "    pm.collectionVariables.set('recargos', body.recargos);",
+                "    pm.collectionVariables.set('igv', body.igv);",
+                "    pm.collectionVariables.set('tarifa_total', body.tarifa_total);",
+                "    pm.collectionVariables.set('moneda', body.moneda);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Aplicar tarifa al envío",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"servicio\": \"Estándar\",\n  \"tarifa_base\": {{tarifa_base}},\n  \"recargos\": {{recargos}},\n  \"igv\": {{igv}},\n  \"tarifa_total\": {{tarifa_total}},\n  \"moneda\": \"{{moneda}}\",\n  \"fecha_cotizacion\": \"{{$isoTimestamp}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/envios/{{id_envio}}/tarifa" },
+            "description": "Persiste el desglose devuelto por Calcular tarifa en el envío seleccionado. Ejecuta después de la cotización."
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Boleta de servicio",
+      "description": "No hay solicitud HTTP independiente para emitir o consultar una boleta. La aplicación la presenta localmente usando la tarifa calculada y aplicada; el desglose persistido puede consultarse con GET /envios/{{id_envio}}."
+    },
+    {
+      "name": "05 Cobro",
+      "description": "Registra el pago del envío después de aplicar una tarifa. La guía requiere que estado_pago sea aprobado.",
+      "item": [
+        {
+          "name": "Registrar cobro",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_envio\": \"{{id_envio}}\",\n  \"monto\": {{tarifa_total}},\n  \"moneda\": \"{{moneda}}\",\n  \"medio_pago\": \"tarjeta\",\n  \"referencia_operacion\": \"{{$guid}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/cobros" },
+            "description": "Crea el cobro y guarda id_cobro devuelto por el backend. Tarjeta y transferencia requieren referencia_operacion; el servicio puede devolver pago rechazado (422), en cuyo caso no continúes con Guía."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('La respuesta incluye el resultado del cobro', function () {",
+                "    const body = pm.response.json();",
+                "    pm.expect(body.id_cobro).to.be.a('string').and.not.empty;",
+                "    pm.expect(body).to.have.property('estado_pago');",
+                "    pm.expect(body).to.have.property('fecha_hora');",
+                "    pm.collectionVariables.set('id_cobro', body.id_cobro);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Consultar cobro",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/cobros/{{id_cobro}}" },
+            "description": "Consulta el estado del cobro; verifica que estado_pago sea aprobado antes de generar la guía."
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Guía",
+      "description": "Genera la guía solo si el cobro se aprobó y consulta sus datos de seguimiento.",
+      "item": [
+        {
+          "name": "Generar guía",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_envio\": \"{{id_envio}}\",\n  \"id_cobro\": \"{{id_cobro}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/guias" },
+            "description": "Emite la guía usando el envío y el cobro aprobado; almacena codigo_guia para consultas y Logística."
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('La respuesta incluye el código y enlace de seguimiento', function () {",
+                "    const body = pm.response.json();",
+                "    pm.expect(body.codigo_guia).to.be.a('string').and.not.empty;",
+                "    pm.expect(body.url_seguimiento).to.be.a('string').and.not.empty;",
+                "    pm.collectionVariables.set('codigo_guia', body.codigo_guia);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Consultar guía",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/guias/{{codigo_guia}}" },
+            "description": "Consulta código, fecha de emisión y URL de seguimiento."
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Logística",
+      "description": "Clasificación y asignación de ruta son asíncronas. Después de cada POST, repite el GET de solicitud hasta estado= completada.",
+      "item": [
+        {
+          "name": "07.1 Clasificación CCPL",
+          "item": [
+            {
+              "name": "Solicitar clasificación",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"codigo_guia\": \"{{codigo_guia}}\",\n  \"id_ccpl\": \"CCPL-LIM\",\n  \"peso_kg\": 1.5,\n  \"ubigeo_destino\": \"150101\",\n  \"tipo_envio\": \"Personal\"\n}"
+                },
+                "url": { "raw": "{{baseUrl}}/clasificaciones" },
+                "description": "Inicia el proceso de clasificación y guarda id_solicitud."
+              },
+              "event": [{
+                "listen": "test",
+                "script": {
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.test('La solicitud de clasificación devuelve id_solicitud', function () {",
+                    "    const body = pm.response.json();",
+                    "    pm.expect(body.id_solicitud).to.be.a('string').and.not.empty;",
+                    "    pm.collectionVariables.set('id_solicitud_clasificacion', body.id_solicitud);",
+                    "});"
+                  ]
+                }
+              }]
+            },
+            {
+              "name": "Consultar solicitud de clasificación",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/solicitudes/{{id_solicitud_clasificacion}}" },
+                "description": "Repite esta consulta hasta que estado sea completada; guarda resultado.id_lote para el paso de rutas."
+              },
+              "event": [{
+                "listen": "test",
+                "script": {
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.test('La respuesta contiene estado de procesamiento', function () {",
+                    "    const body = pm.response.json();",
+                    "    pm.expect(body).to.have.property('estado');",
+                    "    if (String(body.estado).toLowerCase() === 'completada' && body.resultado) {",
+                    "        pm.expect(body.resultado.id_lote).to.be.a('string').and.not.empty;",
+                    "        pm.collectionVariables.set('id_lote', body.resultado.id_lote);",
+                    "    }",
+                    "});"
+                  ]
+                }
+              }]
+            }
+          ]
+        },
+        {
+          "name": "07.2 Ruta",
+          "item": [
+            {
+              "name": "Solicitar asignación de ruta",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_lote\": \"{{id_lote}}\",\n  \"zona_destino\": \"Lima Centro\",\n  \"fecha_reparto\": \"{{fecha_reparto}}\"\n}"
+                },
+                "url": { "raw": "{{baseUrl}}/rutas" },
+                "description": "Inicia la asignación del lote clasificado. La fecha de reparto se prepara como AAAA-MM-DD para el día siguiente."
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);",
+                      "pm.collectionVariables.set('fecha_reparto', tomorrow.toISOString().slice(0, 10));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('La solicitud de ruta devuelve id_solicitud', function () {",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.id_solicitud).to.be.a('string').and.not.empty;",
+                      "    pm.collectionVariables.set('id_solicitud_ruta', body.id_solicitud);",
+                      "});"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Consultar solicitud de ruta",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/solicitudes/{{id_solicitud_ruta}}" },
+                "description": "Repite esta consulta hasta que estado sea completada; guarda resultado.id_ruta."
+              },
+              "event": [{
+                "listen": "test",
+                "script": {
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.test('La respuesta contiene estado de procesamiento', function () {",
+                    "    const body = pm.response.json();",
+                    "    pm.expect(body).to.have.property('estado');",
+                    "    if (String(body.estado).toLowerCase() === 'completada' && body.resultado) {",
+                    "        pm.expect(body.resultado.id_ruta).to.be.a('string').and.not.empty;",
+                    "        pm.collectionVariables.set('id_ruta', body.resultado.id_ruta);",
+                    "    }",
+                    "});"
+                  ]
+                }
+              }]
+            },
+            {
+              "name": "Consultar ruta y paradas",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/rutas/{{id_ruta}}" },
+                "description": "Consulta el detalle de ruta y su orden_entrega. Usa uno de los códigos devueltos en orden_entrega para Distribución."
+              },
+              "event": [{
+                "listen": "test",
+                "script": {
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.test('La respuesta de ruta incluye id_ruta y paradas', function () {",
+                    "    const body = pm.response.json();",
+                    "    pm.expect(body.id_ruta).to.be.a('string').and.not.empty;",
+                    "    pm.expect(body.orden_entrega).to.be.an('array');",
+                    "    pm.collectionVariables.set('id_ruta', body.id_ruta);",
+                    "    if (body.orden_entrega.length > 0) {",
+                    "        pm.collectionVariables.set('codigo_guia', body.orden_entrega[0]);",
+                    "    }",
+                    "});"
+                  ]
+                }
+              }]
+            }
+          ]
+        },
+        {
+          "name": "07.3 Distribución",
+          "item": [
+            {
+              "name": "Registrar intento de entrega",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id_ruta\": \"{{id_ruta}}\",\n  \"codigo_guia\": \"{{codigo_guia}}\",\n  \"resultado_intento\": \"entregado\",\n  \"evidencia\": \"https://example.com/evidencia-firma.png\",\n  \"fecha_hora\": \"{{$isoTimestamp}}\",\n  \"geolocalizacion\": {\n    \"latitud\": -12.046374,\n    \"longitud\": -77.042793\n  }\n}"
+                },
+                "url": { "raw": "{{baseUrl}}/entregas" },
+                "description": "Para resultado_intento=entregado se exige evidencia con referencia a una imagen (PNG, JPG, GIF, WEBP, BMP o TIFF). Sustituye la URL de ejemplo por una referencia válida."
+              },
+              "event": [{
+                "listen": "test",
+                "script": {
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.test('La respuesta incluye id_intento', function () {",
+                    "    const body = pm.response.json();",
+                    "    pm.expect(body.id_intento).to.be.a('string').and.not.empty;",
+                    "    pm.collectionVariables.set('id_intento', body.id_intento);",
+                    "});"
+                  ]
+                }
+              }]
+            },
+            {
+              "name": "Consultar intento de entrega",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/entregas/{{id_intento}}" },
+                "description": "Recupera el resultado y la evidencia del intento registrado."
+              }
+            }
+          ]
+        },
+        {
+          "name": "07.4 Trazabilidad",
+          "item": [
+            {
+              "name": "Registrar transición de estado",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"nuevo_estado\": \"en ruta\",\n  \"fecha_hora\": \"{{$isoTimestamp}}\",\n  \"ubicacion\": \"Lima Centro\",\n  \"id_responsable\": \"operador-serpost-01\"\n}"
+                },
+                "url": { "raw": "{{baseUrl}}/envios/{{codigo_guia}}/estados" },
+                "description": "Registra una transición válida para la guía. El backend permite registrar, clasificado, en ruta, entregado o no entregado de acuerdo con el estado actual. Ajusta nuevo_estado para respetar la secuencia."
+              }
+            },
+            {
+              "name": "Consultar historial de trazabilidad",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": { "raw": "{{baseUrl}}/envios/{{codigo_guia}}/estados" },
+                "description": "Lista las transiciones auditadas para la guía."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "99 Limpieza manual (destructiva)",
+      "description": "No ejecutes esta carpeta como parte del flujo normal. DELETE elimina permanentemente el cliente señalado por id_cliente.",
+      "item": [
+        {
+          "name": "Eliminar cliente",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/clientes/{{id_cliente}}" },
+            "description": "Elimina el cliente asociado a id_cliente. Revisa la variable antes de enviar."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -58,6 +58,10 @@ La pestaña **Logística** integra los cuatro servicios del Proceso 2:
 
 El cliente valida campos obligatorios, UUID, formatos de fecha, límites numéricos y longitudes antes de enviar. Para una entrega confirmada exige una referencia de evidencia de imagen de hasta 2048 caracteres (PNG, JPG, GIF, WEBP, BMP o TIFF); la geolocalización es opcional, pero si se envía requiere ambas coordenadas dentro de rango y con hasta seis decimales. Los errores locales y del backend se muestran mediante `JOptionPane.showMessageDialog`. Los servicios requieren el perfil local sin token o una configuración OAuth válida fuera de ese perfil.
 
+## Colección de Postman
+
+Importa [`postman/serpost-api.postman_collection.json`](postman/serpost-api.postman_collection.json) en Postman para encontrar las solicitudes organizadas según los pasos **01 Clientes → 07 Logística**. La colección usa `http://localhost:8081` como `baseUrl`, captura los IDs devueltos para encadenar solicitudes y marca el DELETE de cliente como limpieza manual. Las solicitudes de clasificación y ruta son asíncronas: repite el GET de su solicitud hasta que el estado sea `completada`. La boleta se genera localmente en la aplicación y no tiene endpoint independiente.
+
 ## Alcance respecto al documento SOA
 
 El trabajo se limita a los procesos 1 y 2 del documento SOA. El cliente de escritorio implementa el flujo del Proceso 1 (Cliente, Envío, Tarifas, Cobro y Guía/Rastreo) y ahora también las interfaces de los cuatro servicios del Proceso 2: Clasificación CCPL, Ruta, Distribución de última milla y Trazabilidad. Los procesos 3 (Reclamos) y 4 (Filatelia) no forman parte del alcance.
